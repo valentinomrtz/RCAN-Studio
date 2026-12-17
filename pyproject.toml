@@ -31,7 +31,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 markers = ["slow: pruebas largas (rendimiento, simulaciones de un minuto); ejecútalas con -m slow"]
 addopts = "-m \"not slow\""
 

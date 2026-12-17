@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reversecan"
-version = "0.1.0"
+version = "0.3.0"
 description = "ReverseCAN Studio: análisis e ingeniería inversa de bus CAN"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -15,10 +15,12 @@ dependencies = [
     "numpy>=1.24",
     "python-can>=4.3",
     "cantools>=39",
+    "pyserial>=3.5",  # adaptadores serie: CANable/SLCAN, USBtin
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-qt>=4.4", "ruff>=0.5"]
+build = ["pyinstaller>=6.10", "pillow>=10"]
 mf4 = ["asammdf>=7"]
 
 [project.gui-scripts]
@@ -30,6 +32,8 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = ["slow: pruebas largas (rendimiento, simulaciones de un minuto); ejecútalas con -m slow"]
+addopts = "-m \"not slow\""
 
 [tool.ruff]
 line-length = 120

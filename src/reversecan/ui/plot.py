@@ -43,6 +43,9 @@ class PlotPanel(QWidget):
         self.db: SignalDatabase | None = None
         self.series: dict[SeriesId, Series] = {}
         self._color_idx = 0
+        self._markers: list[tuple[float, str]] = []  # (timestamp absoluto, etiqueta)
+        self._marker_lines: list[pg.InfiniteLine] = []
+        self._marker_t0: float | None = None
 
         pg.setConfigOptions(antialias=True)
         root = QVBoxLayout(self)
@@ -136,6 +139,8 @@ class PlotPanel(QWidget):
             series.color = C.PLOT[i % len(C.PLOT)]
             series.curve.setPen(pg.mkPen(series.color, width=1.5))
         self.seriesChanged.emit()
+        if getattr(self, "_markers", None):
+            self._draw_markers()
 
     # Cursores -------------------------------------------------------------
     def _value_at(self, series: "Series", t_abs: float) -> float | None:
@@ -294,6 +299,29 @@ class PlotPanel(QWidget):
             else:
                 self.plot.enableAutoRange(axis="x")
         self._update_measure()
+        if self._markers and self._marker_t0 != self.store.t0:
+            self._draw_markers()
+
+    # Marcadores de evento ---------------------------------------------------
+    def set_markers(self, markers: list[tuple[float, str]]) -> None:
+        """Líneas verticales etiquetadas en los instantes marcados por el usuario («aquí pisé el freno»)."""
+        self._markers = list(markers)
+        self._draw_markers()
+
+    def _draw_markers(self) -> None:
+        for line in self._marker_lines:
+            self.plot.removeItem(line)
+        self._marker_lines = []
+        self._marker_t0 = self.store.t0
+        t0 = self.store.t0 or 0.0
+        pen = pg.mkPen(C.WARN, width=1, style=Qt.PenStyle.DashLine)
+        for ts, label in self._markers:
+            line = pg.InfiniteLine(
+                pos=ts - t0, angle=90, movable=False, pen=pen, label=label,
+                labelOpts={"position": 0.96, "color": C.WARN, "fill": pg.mkBrush(C.SURFACE_2), "movable": False},
+            )
+            self.plot.addItem(line, ignoreBounds=True)
+            self._marker_lines.append(line)
 
     # Interno -------------------------------------------------------------
     def _append(self, series: Series, ts: float, data: bytes) -> None:

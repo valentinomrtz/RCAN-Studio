@@ -23,6 +23,7 @@ sniffer CAN genérico (PEAK, Kvaser, Vector, CANable…) y no depende de softwar
 ## Contenido
 
 - [Características](#características)
+- [Novedades](CHANGELOG.md)
 - [Instalación](#instalación)
 - [Uso rápido](#uso-rápido)
 - [Flujo de ingeniería inversa](#flujo-de-ingeniería-inversa)
@@ -47,6 +48,16 @@ sniffer CAN genérico (PEAK, Kvaser, Vector, CANable…) y no depende de softwar
 | **Inspector de datos** | Interpreta los bytes como `u8/i8/u16/i16/u32/i32/float32` en LE y BE. | Editores hex |
 | **Estadísticas del bus** | Carga, tramas STD/EXT, de error y remotas con Actual · Mín · Máx · Media. | Vector CAN Statistics, PCAN Bus Load |
 
+### Descubrimiento asistido
+
+| Función | Descripción | Inspirado en |
+|---|---|---|
+| **Asignar funciones** | Como configurar un mando: eliges «Freno», pulsas *Empezar*, pisas y sueltas. La aplicación mide el reposo, detecta qué bit o byte cambia al accionar **y vuelve al soltar**, avisa con un sonido y crea la señal en el DBC con un clic. Descarta intermitentes, contadores y derivas lentas (RPM, temperatura). `Ctrl+Shift+A`. | Configuración de mandos, *learn mode* de dataloggers |
+| **Buscador de señales** | Tres búsquedas en un panel (`Ctrl+G`): **Estado A/B** ordena los bits y bytes que mejor separan dos momentos; **Por valor** busca un valor conocido (p. ej. 87 km/h) y se refina en sucesivas lecturas; **Correlación** compara cada campo con una señal ya graficada. | SavvyCAN *Range State*, Cabana |
+| **Comparar capturas** | Diferencias entre dos grabaciones: IDs que solo aparecen en una, cambios de ciclo y bytes cuyo rango de valores difiere. Informe copiable (`Ctrl+Shift+C`). | SavvyCAN *File Comparator* |
+| **Notas por ID** | `F2` anota un ID («ABS», «puerta»). La nota aparece en la lista, en la traza y en el inspector, sin necesidad de DBC. | Wireshark *packet comments* |
+| **Marcadores de evento** | `M` deja una marca con etiqueta en la gráfica («freno», «gira izq.») y la guarda con la grabación. | Vector *Markers* |
+
 ### Señales y DBC
 
 | Función | Descripción | Inspirado en |
@@ -54,19 +65,22 @@ sniffer CAN genérico (PEAK, Kvaser, Vector, CANable…) y no depende de softwar
 | **Crear señales arrastrando** | Se selecciona un rango de bits sobre el mapa y se elige Intel o Motorola, signo, factor, offset y unidad, con vista previa del valor. | Cabana |
 | **Superposición** | Las señales del DBC se dibujan sobre el mapa de bits. | Cabana |
 | **DBC opcional** | Carga DBC, KCD, SYM o ARXML. Guarda en DBC (`Ctrl+S`). Sin DBC, todo el análisis funciona igual. | cantools |
+| **Exportar señales decodificadas** | CSV en formato largo (una fila por valor) o ancho (una columna por señal, con el último valor conocido), listo para Excel o pandas. | Vector *Export*, asammdf |
+| **Proyectos** | Un fichero `.rcproj` guarda DBC, notas, filtro, señales graficadas, fuente y grabaciones de la sesión, con rutas relativas (`Ctrl+Shift+S` / `Ctrl+Shift+O`). | Proyectos de SavvyCAN y Vector |
 
 ### Visualización y registro
 
 | Función | Descripción | Inspirado en |
 |---|---|---|
 | **Gráfica en vivo** | Bytes y señales con cursor de lectura, **cursores Δ** (Δt y Δvalor), normalización y ventana temporal. | Vector Graphics |
-| **Traza** | Resolución de µs, Δt por ID, Rx/Tx, varios formatos de tiempo y referencia `*REF*`. | Wireshark, Vector Trace |
+| **Traza** | Resolución de µs, Δt por ID, Rx/Tx, varios formatos de tiempo y referencia `*REF*`. Búsqueda por patrón: `2C1 ?? 1?` (`??` cualquier byte, `?` cualquier nibble, `*` cualquier ID), con `F3` / `Shift+F3`. | Wireshark, Vector Trace |
 | **Grabar y exportar** | `.asc`, `.blf`, `.log` (candump), `.csv`, `.trc`. | — |
 | **Reproducir logs** | En pantalla, en tiempo real, 2×, 10× o a máxima velocidad. | — |
 | **Streamer** | Reinyecta una grabación en el bus con su temporización original: una vez, N veces o en bucle, con retardo, velocidad y filtro «solo Tx». Exige conexión con transmisión y confirmación. | AiM CANKey (CAN Streamer) |
 | **Grabación de sesiones** | Metadatos (vehículo, proyecto, comentario, interfaz, bitrate, errores) en un `<fichero>.json` junto a la captura; parada automática por tiempo o nº de tramas. | AiM Sniffer, RaceStudio |
 | **Auto Baud** | Detecta la velocidad del bus probando 500k/250k/125k/1M en modo escucha. | AiM CANKey |
 | **Transmitir** | Envío único o periódico, bloqueado en modo solo lectura. | PCAN-View, BUSMASTER |
+| **Guía paso a paso** | Se abre sola la primera vez: resalta cada zona de la ventana, explica qué hacer y detecta cuándo lo has hecho (o lo hace por ti). Siempre disponible en Ayuda › Guía paso a paso. | Recorridos de bienvenida tipo *onboarding* |
 | **Tema neutro** | Claro u oscuro, o según el sistema (Ver › Tema). | — |
 
 <details>
@@ -78,7 +92,20 @@ sniffer CAN genérico (PEAK, Kvaser, Vector, CANable…) y no depende de softwar
 
 ## Instalación
 
-Requisitos: **Python 3.10+**. Para hardware real, también el driver del fabricante
+**Windows, como aplicación:** descarga `ReverseCAN-Studio-<versión>-Setup.exe` de
+[Releases](https://github.com/valentinomrtz/ReverseCanEngineering/releases) y ejecútalo. No necesita
+Python ni permisos de administrador. Crea accesos en el menú Inicio (normal y con simulador), asocia
+los proyectos `.rcproj` y se desinstala desde *Configuración › Aplicaciones*.
+
+**Generar el instalador tú mismo** (necesita [Inno Setup 6](https://jrsoftware.org/isinfo.php):
+`winget install JRSoftware.InnoSetup`):
+
+```powershell
+.\scripts\build.ps1              # dist\ReverseCAN-Studio-<versión>-Setup.exe
+.\scripts\build.ps1 -NoInstaller # solo dist\ReverseCAN Studio\ (versión portable, sin instalar)
+```
+
+**Desde el código fuente.** Requisitos: **Python 3.10+**. Para hardware real, también el driver del fabricante
 (PEAK PCAN-Basic, Kvaser CANlib, Vector XL Driver…).
 
 **Windows (PowerShell)**
@@ -106,7 +133,10 @@ pip install -e ".[dev]"
 .\scripts\run.ps1          # arranque normal
 ```
 
-En cualquier plataforma: `python -m reversecan [--sim | --demo]`.
+En cualquier plataforma: `python -m reversecan [--sim | --demo] [--tour]`.
+
+La primera vez se abre una **guía paso a paso** que recorre el flujo completo sobre la propia
+ventana. Puedes repetirla en **Ayuda › Guía paso a paso** (`Shift+F1`) o con `--tour`.
 
 El simulador genera el tráfico de un vehículo a 500 kbit/s: dirección, motor, velocidad,
 freno, carrocería, un ID J1939 extendido y un heartbeat. Incluye contadores, checksums y
@@ -114,6 +144,10 @@ señales big/little endian para practicar. La solución está en
 [`examples/demo_vehicle.dbc`](examples/demo_vehicle.dbc), con un byte sin documentar a propósito.
 
 ## Flujo de ingeniería inversa
+
+**Atajo:** si sabes qué buscas, abre **Análisis › Asignar funciones** (`Ctrl+Shift+A`), elige la
+función, pulsa *Empezar* con el vehículo quieto y acciónala y suéltala cuando se te pida. El flujo
+manual de abajo sirve para todo lo demás.
 
 ```text
  reposo ──► N (referencia) ──► acción física ──► IDs nuevos resaltados
@@ -170,6 +204,10 @@ no se usa ni se necesita su hardware ni su software.
 | Streamer | `Ctrl+Shift+T` | | |
 | Cargar / guardar DBC | `Ctrl+D` / `Ctrl+S` | Mensajes / Traza | `Ctrl+1` / `Ctrl+2` |
 | Grabar | `Ctrl+R` | Guía rápida | `F1` |
+| Guía paso a paso | `Shift+F1` | Asignar funciones | `Ctrl+Shift+A` |
+| Buscador de señales | `Ctrl+G` | Comparar capturas | `Ctrl+Shift+C` |
+| Nota del ID | `F2` | Marcador de evento | `M` |
+| Buscar en la traza | `Ctrl+Shift+F`, `F3` / `Shift+F3` | Guardar / abrir proyecto | `Ctrl+Shift+S` / `Ctrl+Shift+O` |
 
 **Sintaxis del filtro:** `c4, 1a0` muestra esos IDs, `-25` excluye uno y `engine` busca por nombre del DBC.
 
@@ -178,7 +216,7 @@ no se usa ni se necesita su hardware ni su software.
 ```text
 src/reversecan/
 ├── core/                 Lógica sin dependencias de Qt (100 % testeable)
-│   ├── frame.py          CanFrame inmutable y utilidades hex
+│   ├── frame.py          CanFrame inmutable, utilidades hex, patrones de búsqueda de traza
 │   ├── store.py          Estadísticas por ID, cambios por byte y bit, referencia, jitter
 │   ├── analysis.py       Contadores, checksums, rol de bytes, inspector de datos
 │   ├── dbc.py            Decodificación, creación de señales y exportación DBC
@@ -186,16 +224,29 @@ src/reversecan/
 │   ├── streamer.py       Reinyección de grabaciones con la temporización original
 │   ├── autobaud.py       Detección de bitrate en modo escucha
 │   ├── aim_formats.py    Formatos AiM: CSV Sniffer, .xcz/.xck, .mf4
+│   ├── finder.py         Buscador: estados A/B, búsqueda por valor, correlación
+│   ├── learn.py          Modo aprendizaje (reposo → acción → soltar → asignar)
+│   ├── compare.py        Comparación de capturas
+│   ├── export.py         Exportación de señales decodificadas a CSV
+│   ├── project.py        Ficheros de proyecto .rcproj y notas por ID
 │   └── simulator.py      Vehículo simulado
-└── ui/                   PySide6 + pyqtgraph
+├── ui/                   PySide6 + pyqtgraph
     ├── main_window.py    Ventana, menús, bucle de refresco
     ├── models.py         Modelos de tabla (vista por ID y traza)
     ├── inspector.py      Mapa de bits, rol, señales, inspector de datos
     ├── plot.py           Gráfica con cursores
     ├── stats.py          Estadísticas del bus
     ├── streamer_panel.py Panel del Streamer
+    ├── tour.py           Guía paso a paso
+    ├── learn_dialog.py   Asistente «Asignar funciones»
+    ├── finder_panel.py   Panel del buscador de señales
+    ├── compare_dialog.py Comparación de capturas
     ├── dialogs.py        Conexión, transmisión, nueva señal
     └── theme.py          Paletas neutras claro/oscuro e iconos
+packaging/                Empaquetado para Windows
+├── reversecan.spec       PyInstaller (modo carpeta, sin módulos de Qt que no se usan)
+├── installer.iss         Inno Setup: instalador por usuario, accesos directos, asociación .rcproj
+└── make_icon.py          Genera reversecan.ico (16-256 px) desde el logotipo
 ```
 
 Cada fuente lee en su propio hilo y deposita las tramas en una cola. La interfaz las recoge en
@@ -205,7 +256,8 @@ lotes cada 50 ms, así se mantiene fluida aunque el bus vaya a miles de tramas p
 
 ```bash
 pip install -e ".[dev]"
-pytest -q           # tests del núcleo
+pytest -q           # tests rápidos (~30 s)
+pytest -q -m slow   # pruebas largas: rendimiento y simulaciones de un minuto
 ruff check src      # lint
 ```
 

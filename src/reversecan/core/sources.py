@@ -326,6 +326,7 @@ class SessionMetadata:
     error_frames: int = 0
     duration_s: float = 0.0
     stop_reason: str = ""
+    markers: list = field(default_factory=list)  # [{"t": s desde el inicio, "label": "M1"}]
 
 
 def default_recording_name(directory: str | Path, ext: str = ".asc", now: datetime | None = None) -> str:
@@ -377,6 +378,11 @@ class Recorder:
     @property
     def sidecar_path(self) -> str:
         return self.path + ".json"
+
+    def add_marker(self, timestamp: float, label: str) -> None:
+        """Marca de evento del usuario («aquí pisé el freno»), guardada en el sidecar."""
+        start = self._first_ts if self._first_ts is not None else timestamp
+        self.metadata.markers.append({"t": round(timestamp - start, 6), "label": label})
 
     def note_errors(self, n: int) -> None:
         """Acumula tramas de error vistas (no se escriben en el fichero)."""

@@ -1,0 +1,129 @@
+# Registro de cambios
+
+Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
+
+## [0.3.0] — 2026-12-17
+
+Esta versión se centra en que **encontrar una señal cueste minutos, no horas**. Antes, el flujo era
+manual: fijar referencia, accionar, mirar el mapa de bits y graficar. Ahora la aplicación propone
+las candidatas, y en el caso más común (pedales, interruptores, luces) las asigna ella sola.
+
+### Añadido
+
+#### Aplicación de Windows con instalador
+- `scripts/build.ps1` genera `dist\ReverseCAN Studio\ReverseCAN Studio.exe` (PyInstaller, unos 123 MB,
+  arranca en ~1 s) y el instalador `dist\ReverseCAN-Studio-<versión>-Setup.exe` (Inno Setup, 39 MB).
+- El instalador no pide administrador (aunque permite instalar para todos), está en español e inglés,
+  crea accesos directos en el menú Inicio (normal y «simulador»), opcionalmente en el escritorio,
+  asocia los `.rcproj` y tiene desinstalador. Se ha probado el ciclo completo: instalar en silencio,
+  abrir un proyecto con el programa instalado y desinstalar sin dejar ficheros ni claves de registro.
+- Icono propio (`packaging/reversecan.ico`, 9 tamaños de 16 a 256 px dibujados uno a uno) en el
+  ejecutable, el instalador, la barra de tareas y los ficheros `.rcproj`. La ventana ya se agrupa en
+  la barra de tareas con su icono en lugar del de Python.
+- El ejecutable lleva metadatos de versión (Propiedades › Detalles) y acepta un `.rcproj` como
+  argumento, para abrirlo con doble clic.
+
+#### Asignar funciones (modo aprendizaje): `Ctrl+Shift+A`
+Funciona como la configuración de un mando de juego. Eliges una función de la lista (Freno,
+Acelerador, Volante, intermitentes, luces, puerta, marcha atrás, freno de mano, claxon o una propia),
+pulsas **Empezar** y sigues las instrucciones:
+
+1. **Reposo** (2 s): no se toca nada. Se mide el estado de cada bit y byte.
+2. **Acción**: «Ahora acciona: Freno». Cuando un bit o un byte cambia de forma consistente durante
+   dos comprobaciones seguidas, pasa a la siguiente fase.
+3. **Soltar**: «Ahora suelta el freno». Se confirma la candidata que **vuelve a su valor de reposo**.
+4. **Aviso**: sonido, parpadeo de la ventana y la señal detectada (`2C1h · B1 bit 4 (0 → 1)`), con
+   las demás candidatas en un desplegable.
+5. **Asignar**: crea la señal en el DBC con el nombre de la función, anota el ID, lo selecciona en la
+   lista y pasa a la siguiente función pendiente.
+
+Filtros que evitan falsos positivos (todos están cubiertos por tests con el simulador):
+- **Novedad frente al reposo.** Solo cuentan los valores que no aparecen en el reposo ni en los 4 s
+  anteriores. Así se descartan intermitentes, estados que parpadean solos y contadores.
+- **Deriva de valores de 16 bits.** Si una señal analógica (RPM, temperatura) sube despacio y hace
+  saltar un bit alto, no se toma como acción. También se tienen en cuenta los cruces por cero con signo.
+- **Confirmación al soltar.** Gracias a ella, en el simulador se elige el bit del pedal
+  (`BRAKE.BrakePedal`, bit 12) y no los bits de la presión de freno, que oscila mientras se pisa.
+- **«No es esta».** Descarta la candidata y sigue escuchando sin repetir el reposo.
+
+Archivos: `core/learn.py`, `ui/learn_dialog.py`, `tests/test_learn.py`, `tests/test_learn_ui.py`.
+
+#### Buscador de señales: `Ctrl+G`
+Panel acoplable con tres modos:
+- **Estado A / B**: se capturan dos intervalos (reposo y acción) y se ordenan los bits, bytes y
+  palabras de 16 bits LE/BE que mejor los separan. Los bits deben ser ≥ 95 % estables en cada
+  estado, y los bytes se puntúan con el tamaño del efecto (d de Cohen). Los IDs que solo aparecen en
+  B también se listan.
+- **Por valor**: escribe un valor que conoces («la velocidad es 87») con tolerancia y escala. Después
+  **refina** con otra lectura hasta quedarte con una candidata.
+- **Correlación**: compara cada campo del bus con una señal ya graficada (correlación de Pearson
+  sobre una rejilla común). Sirve para encontrar la misma magnitud en otro ID.
+
+Doble clic en un resultado: selecciona el ID y grafica el campo. Rendimiento: 100 IDs × 6000 tramas
+en unos 0,6 s.
+
+#### Comparar capturas: `Ctrl+Shift+C`
+Diferencias entre dos grabaciones: IDs nuevos o desaparecidos, cambios de ciclo y bytes cuyo
+rango de valores no coincide. El informe se puede copiar al portapapeles, y con doble clic se salta
+al ID (con opción de reproducir la captura B).
+
+#### Notas por ID: `F2`
+Pon nombre a un ID sin necesidad de DBC («ABS», «puerta conductor»). La nota aparece en la lista
+de mensajes, en la traza y en la cabecera del inspector, y se conserva entre sesiones. Al clic
+derecho sobre un mensaje: nota, copiar ID, copiar datos y graficar los bytes que cambian.
+
+#### Proyectos `.rcproj`: `Ctrl+Shift+S` / `Ctrl+Shift+O`
+Guarda en un único fichero JSON el DBC, las notas, el filtro, las señales graficadas, la fuente y
+las grabaciones de la sesión. Las rutas son relativas al proyecto, así que la carpeta se puede mover
+o compartir. Incluye un submenú de proyectos recientes.
+
+#### Marcadores de evento: `M`
+Añade una línea vertical con etiqueta en la gráfica («pisa freno», «gira izq.»). Si se está
+grabando, el marcador se guarda en los metadatos de la sesión.
+
+#### Búsqueda por patrón en la traza: `Ctrl+Shift+F`, `F3` / `Shift+F3`
+Sintaxis: `2C1 ?? 1?`, donde `??` es cualquier byte, `?` cualquier nibble, `*` cualquier ID y el sufijo
+`x` indica un ID extendido.
+
+#### Exportar señales decodificadas (CSV)
+Archivo › Exportar señales decodificadas. Formato **largo** (tiempo, ID, mensaje, señal, valor,
+unidad) o **ancho** (una columna por señal con el último valor conocido), en UTF-8 con BOM para
+que Excel lo abra sin problemas.
+
+#### Guía paso a paso: `Shift+F1`
+Se abre sola la primera vez y siempre está disponible en Ayuda. Resalta cada zona de la ventana,
+explica qué hacer y detecta cuándo lo has hecho (o lo hace por ti con un botón). Incluye un paso
+nuevo dedicado a «Asignar funciones».
+
+### Cambiado
+- La columna «Mensaje» pasa a llamarse **«Mensaje / nota»**. Se muestra también sin DBC si hay notas.
+- La guía rápida (`F1`) incluye el modo aprendizaje, el buscador, los marcadores y los atajos nuevos.
+- La creación de señales se ha extraído a `MainWindow.add_signal_to_db()`, que comparten el diálogo
+  manual y el asistente de asignación.
+- Tests: las pruebas largas (rendimiento con 600 000 tramas y simulaciones de un minuto) llevan la
+  marca `slow`. `pytest -q` tarda unos 30 s; `pytest -q -m slow` ejecuta las largas.
+
+### Corregido
+- **Faltaba `pyserial`** en las dependencias: sin él no funcionaban los adaptadores serie
+  (CANable/SLCAN, USBtin) que anuncia el README. Ahora se instala con la aplicación.
+- El DBC de ejemplo (menú «Cargar DBC de ejemplo») se encuentra también en la versión empaquetada.
+- Guía: la tarjeta ya no tapa la barra de herramientas ni el elemento resaltado, y los botones no se
+  cortan. En el paso de la gráfica se elige un byte de señal real en lugar de un contador.
+- Streamer: el test de pausa era sensible a la temporización y ahora pausa desde el propio envío.
+
+### Pendiente o conocido
+- `.xcz` / `.xck` de AiM siguen en modo provisional hasta tener una muestra real.
+- En una ejecución aislada, la batería de tests tardó 215 s en lugar de 5 s. No se pudo reproducir en
+  14 repeticiones; probablemente fue carga del sistema.
+- El modo aprendizaje está pensado para funciones on/off o con un salto claro. Para magnitudes
+  continuas (volante, acelerador) suele dar mejor resultado el buscador **Por valor** o la
+  **Correlación**.
+
+## [0.2.0] — 2026-12-17
+- Streamer (reinyección de grabaciones), grabación de sesiones con metadatos y parada automática,
+  Auto Baud, formatos AiM (CSV Sniffer, `.xcz`/`.xck` provisional, MDF4).
+
+## [0.1.0] — 2026-12-17
+- Primera versión: captura en vivo, vista por ID, referencia (notch), mapa de bits, rol automático,
+  inspector de datos, gráfica con cursores, traza, DBC opcional con creación de señales arrastrando,
+  estadísticas del bus, transmisión, simulador y tema claro/oscuro.

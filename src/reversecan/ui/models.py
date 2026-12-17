@@ -23,7 +23,7 @@ ALIGN_LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 
 
 class MessageTableModel(QAbstractTableModel):
-    COLS = ("ID", "Mensaje", "Len", "Datos", "Ciclo (ms)", "Mín (ms)", "Máx (ms)", "Jitter (ms)", "Frec. (Hz)", "Recuento")
+    COLS = ("ID", "Mensaje / nota", "Len", "Datos", "Ciclo (ms)", "Mín (ms)", "Máx (ms)", "Jitter (ms)", "Frec. (Hz)", "Recuento")
     COL_ID, COL_NAME, COL_DLC, COL_DATA, COL_PERIOD, COL_TMIN, COL_TMAX, COL_JITTER, COL_FREQ, COL_COUNT = range(10)
 
     def __init__(self, store: MessageStore):
@@ -66,8 +66,13 @@ class MessageTableModel(QAbstractTableModel):
         except ValueError:
             return -1
 
+    notes: dict[MessageKey, str] = {}  # la ventana principal sustituye este dict compartido
+
     def name_of(self, key: MessageKey) -> str:
-        return self.db.message_name(key) if self.db else ""
+        """Nombre del DBC y, si la hay, la nota del usuario («ENGINE_DATA · ¿rpm?»)."""
+        name = self.db.message_name(key) if self.db else ""
+        note = self.notes.get(key, "")
+        return f"{name} · {note}" if name and note else (name or note)
 
     # Qt ------------------------------------------------------------------
     def rowCount(self, parent=QModelIndex()) -> int:
@@ -232,6 +237,9 @@ class TraceTableModel(QAbstractTableModel):
 
     def set_database(self, db: SignalDatabase | None) -> None:
         self.db = db
+        self.refresh_names()
+
+    def refresh_names(self) -> None:
         if self._rows:
             self.dataChanged.emit(self.index(0, self.COL_NAME), self.index(len(self._rows) - 1, self.COL_NAME))
 
@@ -300,8 +308,13 @@ class TraceTableModel(QAbstractTableModel):
     def frame_at(self, row: int) -> CanFrame | None:
         return self._rows[row][0] if 0 <= row < len(self._rows) else None
 
+    notes: dict[MessageKey, str] = {}  # la ventana principal sustituye este dict compartido
+
     def name_of(self, key: MessageKey) -> str:
-        return self.db.message_name(key) if self.db else ""
+        """Nombre del DBC y, si la hay, la nota del usuario («ENGINE_DATA · ¿rpm?»)."""
+        name = self.db.message_name(key) if self.db else ""
+        note = self.notes.get(key, "")
+        return f"{name} · {note}" if name and note else (name or note)
 
     def rowCount(self, parent=QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self._rows)

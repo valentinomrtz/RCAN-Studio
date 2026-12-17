@@ -156,3 +156,20 @@ def test_capture_gap_does_not_pollute_cycle_stats():
     store.ingest(frames)
     st = store.messages[(0x100, False)]
     assert st.cycle_max < 0.02 and abs(st.period - 0.01) < 0.001
+
+
+def test_trace_query_matching():
+    from reversecan.core.frame import CanFrame, parse_trace_query
+
+    f = CanFrame(0.0, 0xC4, bytes([0x12, 0x34, 0x1F]))
+    assert parse_trace_query("c4").matches(f)
+    assert parse_trace_query("C4 12 ?? 1F").matches(f)
+    assert parse_trace_query("* 12 3?").matches(f)
+    assert not parse_trace_query("c4 13").matches(f)
+    assert not parse_trace_query("c4 12 34 1F 00").matches(f)  # patrón más largo que la trama
+    assert not parse_trace_query("c4x").matches(f)  # pedido extendido
+    assert parse_trace_query("18fef100x").matches(CanFrame(0.0, 0x18FEF100, b"", is_extended=True))
+    with pytest.raises(ValueError):
+        parse_trace_query("c4 123")
+    with pytest.raises(ValueError):
+        parse_trace_query("zz")

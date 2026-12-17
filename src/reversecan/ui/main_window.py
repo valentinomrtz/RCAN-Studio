@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import queue
+import sys
 import time
 from pathlib import Path
 
@@ -18,11 +20,13 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
     QMenu,
     QMessageBox,
+    QPushButton,
     QSizePolicy,
     QSplitter,
     QTableView,
@@ -35,9 +39,20 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..core.aim_formats import write_aim_csv
 from ..core.dbc import SignalDatabase
-from ..core.frame import CanFrame, MessageKey
+from ..core.export import export_signals_csv
+from ..core.frame import CanFrame, MessageKey, format_data, format_id, parse_trace_query
+from ..core.learn import describe, signal_name, signal_spec
+from ..core.project import (
+    PROJECT_EXT,
+    PlottedSeries,
+    Project,
+    key_to_text,
+    notes_from_json,
+    notes_to_json,
+)
 from ..core.sources import FrameSource, Recorder, SessionMetadata, SourceConfig, SourceKind, create_source
 from ..core.store import MessageStore
+from .compare_dialog import CompareDialog
 from .dialogs import (
     AIM_CSV_FILTER,
     LOG_FILTER,
@@ -47,16 +62,40 @@ from .dialogs import (
     RecordDialog,
     TransmitPanel,
 )
+from .finder_panel import FinderPanel
 from .inspector import Inspector
+from .learn_dialog import LearnDialog
 from .models import ByteDelegate, IdFilterProxy, MessageTableModel, PlaceholderTable, TraceTableModel
 from .plot import PlotPanel
 from .stats import BusStatistics
 from .streamer_panel import StreamerPanel
 from .theme import C, app_icon, apply_theme, icon
+from .tour import GuidedTour, build_steps
 
 UI_INTERVAL_MS = 50  # 20 Hz
 MAX_DRAIN = 50_000
-EXAMPLE_DBC = Path(__file__).resolve().parents[3] / "examples" / "demo_vehicle.dbc"
+def _example_dbc() -> Path:
+    """DBC de ejemplo: junto al ejecutable empaquetado (PyInstaller) o en ``examples/`` del repositorio."""
+    bundled = getattr(sys, "_MEIPASS", None)
+    if bundled:
+        return Path(bundled) / "examples" / "demo_vehicle.dbc"
+    return Path(__file__).resolve().parents[3] / "examples" / "demo_vehicle.dbc"
+
+
+EXAMPLE_DBC = _example_dbc()
+
+
+def load_notes() -> dict[MessageKey, str]:
+    """Notas por ID guardadas entre sesiones (QSettings)."""
+    raw = QSettings().value("notes/json", "")
+    try:
+        return notes_from_json(json.loads(raw) if raw else {})
+    except (ValueError, TypeError):
+        return {}
+
+
+def save_notes(notes: dict[MessageKey, str]) -> None:
+    QSettings().setValue("notes/json", json.dumps(notes_to_json(notes), ensure_ascii=False))
 
 
 class MainWindow(QMainWindow):
@@ -70,6 +109,11 @@ class MainWindow(QMainWindow):
         self.source: FrameSource | None = None
         self.recorder: Recorder | None = None
         self._rec_err0 = 0
+        self.tour: GuidedTour | None = None
+        self._project_path = ""
+        self.markers: list[tuple[float, str]] = []
+        self.learn_dialog: LearnDialog | None = None
+        self._recordings: list[str] = []
         self.db: SignalDatabase | None = None
         self.paused = False
         self.selected_key: MessageKey | None = None
@@ -102,6 +146,11 @@ class MainWindow(QMainWindow):
         self.msg_proxy.setSourceModel(self.msg_model)
         self.msg_proxy.setDynamicSortFilter(False)  # se reordena 1 vez/s, no en cada refresco
         self.trace_model = TraceTableModel(self.store)
+        # Notas del usuario por ID (hipótesis tipo «¿freno?»): compartidas por ambas tablas y persistentes
+        self.notes: dict[MessageKey, str] = load_notes()
+        self.msg_model.notes = self.notes
+        self.trace_model.notes = self.notes
+        Inspector.notes = self.notes
         self.trace_proxy = IdFilterProxy(TraceTableModel.COL_ID, TraceTableModel.COL_NAME, self)
         self.trace_proxy.setSourceModel(self.trace_model)
 
@@ -140,6 +189,8 @@ class MainWindow(QMainWindow):
             self.trace_view.setColumnWidth(col, width)
         self.trace_view.horizontalHeader().setStretchLastSection(True)
         self.trace_view.selectionModel().selectionChanged.connect(self._on_trace_selected)
+        self.msg_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.msg_view.customContextMenuRequested.connect(self._msg_menu)
         self.trace_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.trace_view.customContextMenuRequested.connect(self._trace_menu)
         trace_page = QWidget()
@@ -160,6 +211,26 @@ class MainWindow(QMainWindow):
         self.time_format.addItems(TraceTableModel.TIME_FORMATS)
         self.time_format.currentIndexChanged.connect(self.trace_model.set_time_format)
         fl.addWidget(self.time_format)
+        fl.addSpacing(12)
+        self.trace_search = QLineEdit()
+        self.trace_search.setPlaceholderText("Buscar: c4 12 ?? 1F")
+        self.trace_search.setToolTip(
+            "ID y, opcionalmente, patrón de datos desde B0.\n"
+            "* = cualquier ID · ?? = cualquier byte · 1? = nibble comodín · sufijo x = ID extendido\n"
+            "Enter / F3: siguiente · Shift+F3: anterior"
+        )
+        self.trace_search.setClearButtonEnabled(True)
+        self.trace_search.setFixedWidth(200)
+        self.trace_search.returnPressed.connect(lambda: self.find_in_trace(+1))
+        btn_prev = QPushButton("◀")
+        btn_next = QPushButton("▶")
+        for b, step, tip in ((btn_prev, -1, "Anterior (Shift+F3)"), (btn_next, +1, "Siguiente (F3)")):
+            b.setFixedWidth(28)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, s=step: self.find_in_trace(s))
+        fl.addWidget(self.trace_search)
+        fl.addWidget(btn_prev)
+        fl.addWidget(btn_next)
         fl.addStretch(1)
         self.trace_info = QLabel("")
         self.trace_info.setObjectName("muted")
@@ -221,6 +292,18 @@ class MainWindow(QMainWindow):
         self.stats_dock.hide()
         self.tabifyDockWidget(self.tx_dock, self.stats_dock)
 
+        self.finder_panel = FinderPanel(self.store, self._plot_series_data)
+        self.finder_panel.showField.connect(self._show_field)
+        self.finder_dock = QDockWidget("Buscador de señales", self)
+        self.finder_dock.setObjectName("finderDock")
+        self.finder_dock.setWidget(self.finder_panel)
+        self.finder_dock.setFeatures(
+            QDockWidget.DockWidgetFeature.DockWidgetClosable | QDockWidget.DockWidgetFeature.DockWidgetMovable
+        )
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.finder_dock)
+        self.finder_dock.hide()
+        self.finder_dock.visibilityChanged.connect(lambda v: v and self.finder_panel.reload_series())
+
         self.streamer_panel = StreamerPanel()
         self.streamer_dock = QDockWidget("Streamer", self)
         self.streamer_dock.setObjectName("streamerDock")
@@ -231,15 +314,67 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.streamer_dock)
         self.streamer_dock.hide()
         self.tabifyDockWidget(self.tx_dock, self.streamer_dock)
+        self.tabifyDockWidget(self.tx_dock, self.finder_dock)
         self.stats_dock.visibilityChanged.connect(
             lambda v: v and QTimer.singleShot(0, lambda: self.resizeDocks([self.stats_dock], [200], Qt.Orientation.Vertical))
         )
         self._apply_db_columns()
 
     def _apply_db_columns(self) -> None:
-        no_db = self.db is None
-        self.msg_view.setColumnHidden(MessageTableModel.COL_NAME, no_db)
-        self.trace_view.setColumnHidden(TraceTableModel.COL_NAME, no_db)
+        hide = self.db is None and not self.notes
+        self.msg_view.setColumnHidden(MessageTableModel.COL_NAME, hide)
+        self.trace_view.setColumnHidden(TraceTableModel.COL_NAME, hide)
+
+    # ------------------------------------------------------------- notas por ID
+    def _msg_menu(self, pos) -> None:
+        idx = self.msg_view.indexAt(pos)
+        key = self.msg_model.key_at(self.msg_proxy.mapToSource(idx).row()) if idx.isValid() else None
+        if key is None:
+            return
+        stats = self.store.messages.get(key)
+        menu = QMenu(self)
+        a_note = menu.addAction("Nota…\tF2")
+        a_clear = menu.addAction("Quitar nota")
+        a_clear.setEnabled(key in self.notes)
+        menu.addSeparator()
+        a_copy_id = menu.addAction("Copiar ID")
+        a_copy_data = menu.addAction("Copiar datos")
+        a_plot = menu.addAction("Graficar todos los bytes que cambian")
+        chosen = menu.exec(self.msg_view.viewport().mapToGlobal(pos))
+        if chosen is a_note:
+            self.edit_note(key)
+        elif chosen is a_clear:
+            self.set_note(key, "")
+        elif chosen is a_copy_id:
+            QApplication.clipboard().setText(format_id(*key))
+        elif chosen is a_copy_data and stats is not None:
+            QApplication.clipboard().setText(format_data(stats.data))
+        elif chosen is a_plot and stats is not None:
+            for i in range(stats.dlc):
+                if stats.byte_change_count[i] and ("byte", key, i) not in self.plot.series:
+                    self.plot.toggle_byte(key, i)
+
+    def edit_note(self, key: MessageKey | None = None) -> None:
+        key = key or self.selected_key
+        if key is None:
+            return
+        text, ok = QInputDialog.getText(
+            self, "Nota", f"Nota para {format_id(*key)}h (p. ej. «¿freno?», «puertas», «rpm ×0.25»):",
+            text=self.notes.get(key, ""),
+        )
+        if ok:
+            self.set_note(key, text.strip())
+
+    def set_note(self, key: MessageKey, text: str) -> None:
+        if text:
+            self.notes[key] = text
+        else:
+            self.notes.pop(key, None)
+        save_notes(self.notes)
+        self._apply_db_columns()
+        self.msg_model.refresh()
+        self.trace_model.refresh_names()
+        self.inspector.refresh()
 
     def _build_actions(self) -> None:
         def act(text, icon_name=None, slot=None, shortcut=None, tip=None, checkable=False, color="muted"):
@@ -282,6 +417,15 @@ class MainWindow(QMainWindow):
         self.a_unref = act("Quitar referencia", "unnotch", self.clear_reference, "Shift+N")
         self.a_ref_only = act("Solo IDs con cambios nuevos", None, self._on_ref_only, "Ctrl+Shift+N", checkable=True)
         self.a_save_dbc = act("Guardar DBC como…", None, self.save_dbc, "Ctrl+S")
+        self.a_marker = act("Marcar evento", None, self.add_marker, "M",
+                            "Deja una marca en la gráfica en este instante («aquí pisé el freno»)")
+        self.a_clear_markers = act("Quitar marcadores", None, self.clear_markers)
+        find_next = QAction(self, shortcut=QKeySequence("F3"), triggered=lambda: self.find_in_trace(+1))
+        find_prev = QAction(self, shortcut=QKeySequence("Shift+F3"), triggered=lambda: self.find_in_trace(-1))
+        find_focus = QAction(self, shortcut=QKeySequence("Ctrl+Shift+F"), triggered=self._focus_trace_search)
+        self.addActions([find_next, find_prev, find_focus])
+        self.a_note = act("Nota del ID seleccionado…", None, lambda: self.edit_note(), "F2",
+                          "Apunta una hipótesis sobre el ID (se guarda automáticamente)")
 
         tb = QToolBar("Principal")
         tb.setObjectName("mainToolbar")
@@ -289,6 +433,7 @@ class MainWindow(QMainWindow):
         tb.setIconSize(QSize(15, 15))
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         self.addToolBar(tb)
+        self.toolbar = tb
         for a in (self.a_connect, self.a_disconnect, self.a_sim, None, self.a_pause, self.a_clear, None,
                   self.a_ref, self.a_unref, None, self.a_record, self.a_open_log, self.a_dbc, None, self.a_tx, self.a_stats):
             tb.addSeparator() if a is None else tb.addAction(a)
@@ -310,6 +455,11 @@ class MainWindow(QMainWindow):
 
         m = self.menuBar()
         f = m.addMenu("&Archivo")
+        f.addAction(QAction("Abrir proyecto…", self, shortcut=QKeySequence("Ctrl+Shift+O"), triggered=self.open_project))
+        f.addAction(QAction("Guardar proyecto…", self, shortcut=QKeySequence("Ctrl+Shift+S"), triggered=self.save_project))
+        self.recent_menu = f.addMenu("Proyectos recientes")
+        self.recent_menu.aboutToShow.connect(self._fill_recent)
+        f.addSeparator()
         f.addAction(self.a_open_log)
         f.addAction(self.a_dbc)
         demo = QAction("Cargar DBC de ejemplo", self, triggered=self.load_demo_dbc)
@@ -319,13 +469,22 @@ class MainWindow(QMainWindow):
         f.addSeparator()
         f.addAction(self.a_record)
         f.addAction(self.a_export)
+        f.addAction(QAction("Exportar señales decodificadas (CSV)…", self, triggered=self.export_signals))
         f.addSeparator()
         f.addAction(QAction("Salir", self, shortcut=QKeySequence("Ctrl+Q"), triggered=self.close))
         b = m.addMenu("&Bus")
         for a in (self.a_connect, self.a_sim, self.a_disconnect, None, self.a_pause, self.a_clear):
             b.addSeparator() if a is None else b.addAction(a)
         an = m.addMenu("A&nálisis")
-        for a in (self.a_ref, self.a_unref, self.a_ref_only, None, self.a_stats):
+        self.a_finder = self.finder_dock.toggleViewAction()
+        self.a_finder.setText("Buscador de señales")
+        self.a_finder.setShortcut(QKeySequence("Ctrl+G"))
+        self.a_learn = QAction("Asignar funciones (modo aprendizaje)…", self, shortcut=QKeySequence("Ctrl+Shift+A"),
+                               triggered=self.open_learn)
+        self.a_compare = QAction("Comparar capturas…", self, shortcut=QKeySequence("Ctrl+Shift+C"),
+                                 triggered=self.compare_captures)
+        for a in (self.a_ref, self.a_unref, self.a_ref_only, None, self.a_marker, self.a_clear_markers, None,
+                  self.a_learn, self.a_finder, self.a_compare, None, self.a_note, None, self.a_stats):
             an.addSeparator() if a is None else an.addAction(a)
         v = m.addMenu("&Ver")
         v.addAction(self.a_tx)
@@ -343,7 +502,9 @@ class MainWindow(QMainWindow):
         v.addAction(QAction("Mensajes", self, shortcut=QKeySequence("Ctrl+1"), triggered=lambda: self.tabs.setCurrentIndex(0)))
         v.addAction(QAction("Traza", self, shortcut=QKeySequence("Ctrl+2"), triggered=lambda: self.tabs.setCurrentIndex(1)))
         h = m.addMenu("A&yuda")
+        h.addAction(QAction("Guía paso a paso", self, triggered=self.start_tour, shortcut=QKeySequence("Shift+F1")))
         h.addAction(QAction("Guía rápida", self, triggered=self.show_help, shortcut=QKeySequence("F1")))
+        h.addSeparator()
         h.addAction(QAction("Acerca de", self, triggered=self.show_about))
 
     def _build_statusbar(self) -> None:
@@ -433,6 +594,101 @@ class MainWindow(QMainWindow):
         self._prev_counts = (0, 0, src.error_frames if src else 0, src.remote_frames if src else 0)
         if hasattr(self, "ref_banner"):
             self._update_ref_banner()
+        if hasattr(self, "markers"):
+            self.clear_markers()
+        if hasattr(self, "finder_panel"):
+            self.finder_panel.reset()
+
+    # ------------------------------------------------------------- proyectos
+    def _project_snapshot(self) -> Project:
+        cfg = self.source.config if self.source is not None else None
+        source = {}
+        if cfg is not None:
+            source = {"kind": cfg.kind.value, "interface": cfg.interface, "channel": cfg.channel,
+                      "bitrate": cfg.bitrate, "log_path": cfg.log_path}
+        plotted = [PlottedSeries(sid[0], key_to_text(sid[1]), str(sid[2])) for sid in self.plot.series]
+        return Project(
+            dbc_path=(self.db.path or "") if self.db is not None else "",
+            notes=notes_to_json(self.notes),
+            filter_text=self.filter.text(),
+            plotted=plotted,
+            source=source,
+            recordings=list(dict.fromkeys(self._recordings)),
+        )
+
+    def save_project(self) -> None:
+        if self.db is not None and self.db.modified and not self.db.path:
+            QMessageBox.information(self, "Guardar proyecto", "Antes guarda el DBC (Ctrl+S) para que el proyecto lo enlace.")
+            self.save_dbc()
+        start = self._project_path or str(Path.home() / f"proyecto{PROJECT_EXT}")
+        path, _ = QFileDialog.getSaveFileName(self, "Guardar proyecto", start, f"Proyecto ReverseCAN (*{PROJECT_EXT})")
+        if not path:
+            return
+        if not path.endswith(PROJECT_EXT):
+            path += PROJECT_EXT
+        try:
+            self._project_snapshot().save(path)
+        except OSError as exc:
+            QMessageBox.critical(self, "Guardar proyecto", str(exc))
+            return
+        self._project_path = path
+        self._remember_recent(path)
+        self.statusBar().showMessage(f"Proyecto guardado: {path}", 5000)
+
+    def open_project(self, path: str | None = None) -> None:
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Abrir proyecto", self._project_path or str(Path.home()), f"Proyecto ReverseCAN (*{PROJECT_EXT})"
+            )
+        if not path:
+            return
+        try:
+            project = Project.load(path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.critical(self, "Abrir proyecto", f"No se pudo abrir {Path(path).name}:\n\n{exc}")
+            return
+        if project.dbc_path:
+            if Path(project.dbc_path).is_file():
+                self._set_dbc(project.dbc_path)
+            else:
+                QMessageBox.warning(self, "Abrir proyecto", f"No se encuentra el DBC del proyecto:\n{project.dbc_path}")
+        self.notes.clear()
+        self.notes.update(notes_from_json(project.notes))
+        save_notes(self.notes)
+        self.filter.setText(project.filter_text)
+        self.plot.clear_series()
+        for series in project.plotted:
+            try:
+                sid = series.as_tuple()
+            except ValueError:
+                continue
+            if sid[0] == "byte":
+                self.plot.toggle_byte(sid[1], sid[2])
+            else:
+                self.plot.set_signal(sid[1], sid[2], True)
+        self._recordings = list(project.recordings)
+        self._project_path = path
+        self._remember_recent(path)
+        self._apply_db_columns()
+        self.msg_model.refresh()
+        self.trace_model.refresh_names()
+        self.setWindowTitle(f"{Path(path).stem} — ReverseCAN Studio")
+        self.statusBar().showMessage(f"Proyecto abierto: {path}", 5000)
+
+    def _remember_recent(self, path: str) -> None:
+        settings = QSettings()
+        recent = [p for p in (settings.value("projects/recent", []) or []) if p != path]
+        settings.setValue("projects/recent", [path, *recent][:8])
+
+    def _fill_recent(self) -> None:
+        self.recent_menu.clear()
+        recent = [p for p in (QSettings().value("projects/recent", []) or []) if Path(p).is_file()]
+        if not recent:
+            a = self.recent_menu.addAction("(ninguno)")
+            a.setEnabled(False)
+            return
+        for p in recent:
+            self.recent_menu.addAction(Path(p).name, lambda p=p: self.open_project(p)).setToolTip(p)
 
     def load_dbc(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -509,20 +765,25 @@ class MainWindow(QMainWindow):
         dlg = NewSignalDialog(self, format_id(*stats.key) + "h", a, b, stats.data)
         if not dlg.exec():
             return
+        self.add_signal_to_db(stats.key, stats.dlc, dlg.values())
+
+    def add_signal_to_db(self, key: MessageKey, dlc: int, values: dict) -> bool:
+        """Añade una señal al DBC (creándolo si hace falta), la grafica y refresca las vistas."""
         if self.db is None:
             self._install_db(SignalDatabase())
         try:
-            self.db.add_signal(stats.key, stats.dlc, **dlg.values())
+            self.db.add_signal(key, dlc, **values)
         except Exception as exc:  # noqa: BLE001 - ValueError o errores de cantools
             QMessageBox.warning(self, "No se pudo crear la señal", str(exc))
-            return
+            return False
         self.inspector.set_database(self.db)
         self.msg_model.refresh()
         self.msg_proxy.invalidate()
         self._apply_db_columns()
         self._update_dbc_label()
-        self.plot.set_signal(stats.key, dlg.values()["name"], True)
+        self.plot.set_signal(key, values["name"], True)
         self._sync_plot_marks()
+        return True
 
     # ---------------------------------------------------------- referencia
     def set_reference(self) -> None:
@@ -589,6 +850,10 @@ class MainWindow(QMainWindow):
         self.stats_panel.update()
         self.msg_model.refresh()
         self._update_state()
+        if self.tour is not None:
+            self.tour.restyle()
+        if self.learn_dialog is not None:
+            self.learn_dialog.restyle()
 
     def toggle_record(self, checked: bool) -> None:
         if not checked:
@@ -598,6 +863,7 @@ class MainWindow(QMainWindow):
                 if self.source is not None:
                     rec.note_errors(max(0, self.source.error_frames - self._rec_err0))
                 rec.close()
+                self._recordings.append(rec.path)
                 self.statusBar().showMessage(f"Grabación guardada: {rec.path} ({rec.count} tramas)", 6000)
             self._update_state()
             return
@@ -634,6 +900,27 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "No se pudo grabar", str(exc))
             return
         self._update_state()
+
+    def export_signals(self) -> None:
+        if self.db is None or not len(self.db):
+            QMessageBox.information(self, "Exportar señales", "No hay señales: carga un DBC o crea señales primero.")
+            return
+        frames = self.trace_model.frames()
+        if not frames:
+            QMessageBox.information(self, "Exportar señales", "La traza está vacía.")
+            return
+        path, chosen = QFileDialog.getSaveFileName(
+            self, "Exportar señales", f"senales_{time.strftime('%Y-%m-%d_%H-%M-%S')}.csv",
+            "Una fila por valor (*.csv);;Una columna por señal (*.csv)",
+        )
+        if not path:
+            return
+        try:
+            n = export_signals_csv(frames, self.db, path, wide=chosen.startswith("Una columna"), t0=self.store.t0)
+        except OSError as exc:
+            QMessageBox.critical(self, "Exportar señales", str(exc))
+            return
+        self.statusBar().showMessage(f"Señales exportadas: {path} ({n} filas)", 6000)
 
     def export_trace(self) -> None:
         frames = self.trace_model.frames()
@@ -683,6 +970,135 @@ class MainWindow(QMainWindow):
         frame = self.trace_model.frame_at(self.trace_proxy.mapToSource(idx[0]).row())
         if frame is not None:
             self._select_key(frame.key)
+
+    def focus_id(self, key: MessageKey) -> bool:
+        """Selecciona un ID en la lista de mensajes (quitando el filtro si lo ocultaba)."""
+        row = self.msg_model.row_of(key)
+        if row < 0:
+            return False
+        idx = self.msg_proxy.mapFromSource(self.msg_model.index(row, 0))
+        if not idx.isValid():
+            self.filter.clear()
+            idx = self.msg_proxy.mapFromSource(self.msg_model.index(row, 0))
+        self.tabs.setCurrentIndex(0)
+        self.msg_view.selectRow(idx.row())
+        self.msg_view.scrollTo(idx)
+        return True
+
+    def compare_captures(self) -> None:
+        dlg = CompareDialog(self, *self._recordings[-2:]) if len(self._recordings) >= 2 else CompareDialog(self)
+        dlg.idActivated.connect(lambda arb, ext, d=dlg: self._on_compare_id((arb, ext), d))
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dlg.show()
+
+    def _on_compare_id(self, key: MessageKey, dlg: CompareDialog) -> None:
+        if self.focus_id(key):
+            return
+        path_b = dlg.edit_b.text().strip()
+        if not path_b or not Path(path_b).is_file():
+            self.statusBar().showMessage(f"{format_id(*key)}h no está en la sesión actual", 5000)
+            return
+        answer = QMessageBox.question(
+            self, "Analizar en la captura B",
+            f"{format_id(*key)}h no está en la sesión actual. ¿Cargar la captura B para analizarlo?",
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.start_source(SourceConfig(kind=SourceKind.LOGFILE, log_path=path_b, replay_speed=0))
+            QTimer.singleShot(1200, lambda: self.focus_id(key))
+
+    # ------------------------------------------------------------- marcadores y búsqueda
+    def add_marker(self) -> None:
+        if self.store.t0 is None:
+            self.statusBar().showMessage("Sin datos: conecta una fuente antes de marcar eventos", 4000)
+            return
+        ts = self.store.latest_ts
+        label = f"M{len(self.markers) + 1}"
+        self.markers.append((ts, label))
+        self.plot.set_markers(self.markers)
+        if self.recorder is not None:
+            self.recorder.add_marker(ts, label)
+        self.statusBar().showMessage(f"Marcador {label} en t = {self.store.relative(ts):.3f} s", 4000)
+
+    def clear_markers(self) -> None:
+        self.markers.clear()
+        self.plot.set_markers([])
+
+    # ------------------------------------------------------------- modo aprendizaje
+    def open_learn(self) -> None:
+        if self.learn_dialog is None:
+            self.learn_dialog = LearnDialog(self.store, self)
+            self.learn_dialog.assignRequested.connect(self._on_learn_assign)
+        self.learn_dialog.show()
+        self.learn_dialog.raise_()
+        self.learn_dialog.activateWindow()
+
+    def _on_learn_assign(self, function: str, cand) -> None:
+        stats = self.store.messages.get(cand.key)
+        short = format_id(*cand.key) + "h"
+        spec = signal_spec(cand)
+        if spec is not None and stats is not None:
+            values = {"name": signal_name(function), **spec, "is_signed": False, "scale": 1.0, "offset": 0.0,
+                      "unit": ""}
+            if not self.add_signal_to_db(cand.key, stats.dlc, values):
+                return
+            short += f" · {values['name']}"
+        note = self.notes.get(cand.key, "")
+        if function.lower() not in note.lower():
+            self.set_note(cand.key, f"{note}, {function}" if note else function)
+        self.focus_id(cand.key)
+        if self.learn_dialog is not None:
+            self.learn_dialog.mark_assigned(function, short)
+        self.statusBar().showMessage(f"{function} asignado a {describe(cand)}", 6000)
+
+    def _plot_series_data(self) -> dict:
+        """Curvas de la gráfica para el buscador por correlación: {etiqueta: (tiempos, valores)}."""
+        out = {}
+        for s in self.plot.series.values():
+            if s.xs:
+                out[s.label] = (list(s.xs), list(s.ys))
+        return out
+
+    def _show_field(self, key: MessageKey, byte_index: int) -> None:
+        if not self.focus_id(key):
+            self.statusBar().showMessage(f"{format_id(*key)}h ya no está en la lista", 4000)
+            return
+        if byte_index >= 0 and ("byte", key, byte_index) not in self.plot.series:
+            self.plot.toggle_byte(key, byte_index)
+
+    def _focus_trace_search(self) -> None:
+        self.tabs.setCurrentIndex(1)
+        self.trace_search.setFocus()
+        self.trace_search.selectAll()
+
+    def find_in_trace(self, step: int) -> None:
+        text = self.trace_search.text().strip()
+        if not text:
+            self._focus_trace_search()
+            return
+        try:
+            query = parse_trace_query(text)
+        except ValueError as exc:
+            self.statusBar().showMessage(str(exc), 5000)
+            return
+        self.tabs.setCurrentIndex(1)
+        self.autoscroll.setChecked(False)  # si no, el auto-scroll mueve la selección
+        rows = self.trace_proxy.rowCount()
+        if not rows:
+            return
+        current = self.trace_view.currentIndex().row()
+        start = current if current >= 0 else (-1 if step > 0 else rows)
+        for i in range(1, rows + 1):
+            row = (start + step * i) % rows
+            frame = self.trace_model.frame_at(self.trace_proxy.mapToSource(self.trace_proxy.index(row, 0)).row())
+            if frame is not None and query.matches(frame):
+                idx = self.trace_proxy.index(row, 0)
+                self.trace_view.setCurrentIndex(idx)
+                self.trace_view.selectRow(row)
+                self.trace_view.scrollTo(idx)
+                wrapped = (step > 0 and row <= start) or (step < 0 and row >= start)
+                self.statusBar().showMessage("Búsqueda reiniciada desde el otro extremo" if wrapped else "", 3000)
+                return
+        self.statusBar().showMessage(f"Sin coincidencias para «{text}» en la traza", 4000)
 
     def _select_key(self, key: MessageKey | None) -> None:
         self.selected_key = key
@@ -851,10 +1267,20 @@ class MainWindow(QMainWindow):
         self.streamer_panel.set_source(self.source)
 
     # ----------------------------------------------------------------- diálogos
+    def start_tour(self) -> None:
+        """Abre la guía paso a paso (también se lanza sola la primera vez)."""
+        if self.tour is not None:
+            self.tour.finish()
+        self.tour = GuidedTour(self, build_steps(self))
+        self.tour.start()
+
     def show_help(self) -> None:
         QMessageBox.information(
             self,
             "Guía rápida",
+            "<p>Para un recorrido guiado sobre la propia ventana: <b>Ayuda › Guía paso a paso</b> (Shift+F1).</p>"
+            "<p><b>Lo más rápido:</b> <b>Análisis › Asignar funciones</b> (Ctrl+Shift+A). Elige «Freno», pulsa "
+            "Empezar, pisa y suelta el pedal: la aplicación detecta la señal, avisa y la asigna al DBC.</p>"
             "<h3>Flujo típico de ingeniería inversa</h3><ol>"
             "<li><b>Conecta</b> una interfaz o arranca el <b>Simulador</b>.</li>"
             "<li>En <b>Mensajes</b> verás un ID por fila. Los bytes que cambian se iluminan "
@@ -868,9 +1294,14 @@ class MainWindow(QMainWindow):
             "<li>La columna <b>rol</b> sugiere contadores (CNT), checksums (CHK), flags y constantes.</li>"
             "<li><b>Arrastra sobre los bits</b> para crear una señal y guárdala con <b>Ctrl+S</b>.</li></ol>"
             "<p><b>Filtro:</b> <code>c4, 1a0</code> muestra solo esos IDs; <code>-25</code> lo oculta.</p>"
-            "<p><b>Traza:</b> clic derecho → fijar referencia de tiempo (*REF*).</p>"
+            "<p><b>Traza:</b> clic derecho → fijar referencia de tiempo (*REF*). Busca patrones con "
+            "<code>2C1 ?? 1?</code> (Ctrl+Shift+F, F3 siguiente).</p>"
+            "<p><b>Buscador de señales</b> (Ctrl+G): compara dos estados, busca un valor conocido o "
+            "correlaciona con otra señal. <b>M</b> añade un marcador de evento; <b>F2</b> anota un ID.</p>"
             "<p><b>Atajos:</b> Ctrl+K conectar · Espacio pausar · Ctrl+L limpiar · N / Shift+N referencia · "
-            "Ctrl+R grabar · Ctrl+D DBC · Ctrl+S guardar DBC · Ctrl+B estadísticas · Ctrl+T transmitir · Ctrl+F filtrar</p>",
+            "Ctrl+R grabar · Ctrl+D DBC · Ctrl+S guardar DBC · Ctrl+B estadísticas · Ctrl+T transmitir · Ctrl+F filtrar · "
+            "Ctrl+G buscador · Ctrl+Shift+A asignar funciones · Ctrl+Shift+C comparar capturas · "
+            "Ctrl+Shift+S/O proyecto</p>",
         )
 
     def show_about(self) -> None:

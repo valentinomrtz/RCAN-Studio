@@ -316,6 +316,8 @@ class DataInspector(QTableWidget):
 
 
 class Inspector(QWidget):
+    notes: dict = {}  # notas del usuario por ID (las fija la ventana principal)
+
     byteToggled = Signal(int)
     signalToggled = Signal(str, bool)
     createSignal = Signal(tuple, tuple)  # celdas inicial y final arrastradas
@@ -485,6 +487,8 @@ class Inspector(QWidget):
             self._roles_at = stats.last_ts
         self.lbl_id.setText(format_id(*self.key) + "h")
         name = self.db.message_name(self.key) if self.db else ""
+        note = self.notes.get(self.key, "")
+        name = f"{name} · {note}" if name and note else (name or note)
         self.lbl_name.setText(name)
         self.lbl_name.setVisible(bool(name))
         jitter = f"  jitter {stats.jitter * 1000:.2f} ms" if stats.jitter else ""

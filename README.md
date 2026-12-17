@@ -5,7 +5,8 @@
 **Captura, análisis e ingeniería inversa del bus CAN.**
 
 Herramienta de escritorio para identificar qué tramas y bits corresponden a cada función
-de un vehículo o máquina, deducir las señales y exportarlas a DBC.
+de un vehículo o máquina, deducir las señales y exportarlas a DBC. Funciona con cualquier
+sniffer CAN genérico (PEAK, Kvaser, Vector, CANable…) y no depende de software de terceros.
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Qt](https://img.shields.io/badge/UI-PySide6%20(Qt%206)-41CD52?logo=qt&logoColor=white)
@@ -26,6 +27,7 @@ de un vehículo o máquina, deducir las señales y exportarlas a DBC.
 - [Uso rápido](#uso-rápido)
 - [Flujo de ingeniería inversa](#flujo-de-ingeniería-inversa)
 - [Hardware compatible](#hardware-compatible)
+- [Formatos de fichero](#formatos-de-fichero)
 - [Atajos de teclado](#atajos-de-teclado)
 - [Arquitectura](#arquitectura)
 - [Desarrollo](#desarrollo)
@@ -38,7 +40,7 @@ de un vehículo o máquina, deducir las señales y exportarlas a DBC.
 
 | Función | Descripción | Inspirado en |
 |---|---|---|
-| **Vista por ID** | Una fila por identificador: longitud, datos, ciclo, jitter, frecuencia y recuento. Los bytes que cambian se resaltan (azul sube, naranja baja) y se desvanecen. | PCAN-View, SavvyCAN |
+| **Vista por ID** | Una fila por identificador: longitud, datos, ciclo (medio, mín. y máx.), jitter, frecuencia y recuento. Los bytes que cambian se resaltan (azul sube, naranja baja) y se desvanecen. | PCAN-View, SavvyCAN |
 | **Referencia (notch)** | `N` marca como ruido lo que ya cambia en reposo. A partir de ahí solo se resaltan los bits **nuevos** y los IDs que aparecen. `Ctrl+Shift+N` oculta los demás. | SavvyCAN Sniffer |
 | **Mapa de bits** | Frecuencia de cambio de cada bit en escala logarítmica, más hex, dec, cambios y valores únicos por byte. | Cabana |
 | **Rol automático** | Detecta contadores (`CNT`), checksums (`CHK`: SUM8, XOR8, +ID, +DLC, complemento), constantes, flags y señales. | Cabana |
@@ -60,7 +62,10 @@ de un vehículo o máquina, deducir las señales y exportarlas a DBC.
 | **Gráfica en vivo** | Bytes y señales con cursor de lectura, **cursores Δ** (Δt y Δvalor), normalización y ventana temporal. | Vector Graphics |
 | **Traza** | Resolución de µs, Δt por ID, Rx/Tx, varios formatos de tiempo y referencia `*REF*`. | Wireshark, Vector Trace |
 | **Grabar y exportar** | `.asc`, `.blf`, `.log` (candump), `.csv`, `.trc`. | — |
-| **Reproducir logs** | En tiempo real, 2×, 10× o a máxima velocidad. | — |
+| **Reproducir logs** | En pantalla, en tiempo real, 2×, 10× o a máxima velocidad. | — |
+| **Streamer** | Reinyecta una grabación en el bus con su temporización original: una vez, N veces o en bucle, con retardo, velocidad y filtro «solo Tx». Exige conexión con transmisión y confirmación. | AiM CANKey (CAN Streamer) |
+| **Grabación de sesiones** | Metadatos (vehículo, proyecto, comentario, interfaz, bitrate, errores) en un `<fichero>.json` junto a la captura; parada automática por tiempo o nº de tramas. | AiM Sniffer, RaceStudio |
+| **Auto Baud** | Detecta la velocidad del bus probando 500k/250k/125k/1M en modo escucha. | AiM CANKey |
 | **Transmitir** | Envío único o periódico, bloqueado en modo solo lectura. | PCAN-View, BUSMASTER |
 | **Tema neutro** | Claro u oscuro, o según el sistema (Ver › Tema). | — |
 
@@ -139,6 +144,20 @@ Cualquier interfaz soportada por [python-can](https://python-can.readthedocs.io/
 | IXXAT | `ixxat` | solo bloqueo de TX |
 | SocketCAN (Linux) | `socketcan` | solo bloqueo de TX |
 
+## Formatos de fichero
+
+| Formato | Leer | Escribir |
+|---|:---:|:---:|
+| Vector ASC / BLF, candump `.log`, PEAK `.trc`, CSV python-can | ✔ | ✔ |
+| **AiM Sniffer CSV** (`Ts[ms],Ts[us],CAN id[hex],…,D7`) | ✔ | ✔ (Exportar traza) |
+| **AiM `.xcz` / `.xck`** | provisional¹ | — |
+| ASAM MDF4 `.mf4` | ✔ con `pip install -e ".[mf4]"` | — |
+
+¹ `.xcz` es un `.xck` comprimido con zlib (se admite truncado). El contenido binario de `.xck` aún
+no está validado con una grabación real: el parser está marcado como **hipótesis** en el código y
+se ajustará con la primera muestra. La compatibilidad con AiM es solo de **formatos de fichero**;
+no se usa ni se necesita su hardware ni su software.
+
 ## Atajos de teclado
 
 | Acción | Atajo | Acción | Atajo |
@@ -148,6 +167,7 @@ Cualquier interfaz soportada por [python-can](https://python-can.readthedocs.io/
 | Pausar vista | `Espacio` | Estadísticas del bus | `Ctrl+B` |
 | Limpiar | `Ctrl+L` | Panel de transmisión | `Ctrl+T` |
 | Abrir log | `Ctrl+O` | Filtrar IDs | `Ctrl+F` |
+| Streamer | `Ctrl+Shift+T` | | |
 | Cargar / guardar DBC | `Ctrl+D` / `Ctrl+S` | Mensajes / Traza | `Ctrl+1` / `Ctrl+2` |
 | Grabar | `Ctrl+R` | Guía rápida | `F1` |
 
@@ -162,7 +182,10 @@ src/reversecan/
 │   ├── store.py          Estadísticas por ID, cambios por byte y bit, referencia, jitter
 │   ├── analysis.py       Contadores, checksums, rol de bytes, inspector de datos
 │   ├── dbc.py            Decodificación, creación de señales y exportación DBC
-│   ├── sources.py        Simulador, hardware (python-can), logs, grabación
+│   ├── sources.py        Simulador, hardware (python-can), logs, grabación con metadatos
+│   ├── streamer.py       Reinyección de grabaciones con la temporización original
+│   ├── autobaud.py       Detección de bitrate en modo escucha
+│   ├── aim_formats.py    Formatos AiM: CSV Sniffer, .xcz/.xck, .mf4
 │   └── simulator.py      Vehículo simulado
 └── ui/                   PySide6 + pyqtgraph
     ├── main_window.py    Ventana, menús, bucle de refresco
@@ -170,6 +193,7 @@ src/reversecan/
     ├── inspector.py      Mapa de bits, rol, señales, inspector de datos
     ├── plot.py           Gráfica con cursores
     ├── stats.py          Estadísticas del bus
+    ├── streamer_panel.py Panel del Streamer
     ├── dialogs.py        Conexión, transmisión, nueva señal
     └── theme.py          Paletas neutras claro/oscuro e iconos
 ```
@@ -189,7 +213,9 @@ ruff check src      # lint
 
 > [!WARNING]
 > Inyectar tramas en el bus de un vehículo real puede activar actuadores o desactivar sistemas
-> de seguridad. Conecta en **modo solo lectura** (opción por defecto). Haz las pruebas de
+> de seguridad. Conecta en **modo solo lectura** (opción por defecto). La transmisión y el
+> **Streamer** solo se habilitan si desactivas expresamente ese modo, y el Streamer pide
+> confirmación antes de empezar. Haz las pruebas de
 > transmisión en un banco o con el vehículo inmovilizado, y solo en equipos propios o con
 > autorización expresa.
 

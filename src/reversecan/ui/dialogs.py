@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import threading
+
 from PySide6.QtCore import QSettings, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -21,8 +24,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.autobaud import detect_bitrate, make_bus_opener, supports_autobaud
 from ..core.frame import CanFrame, parse_hex_bytes
-from ..core.sources import SourceConfig, SourceKind
+from ..core.sources import LISTEN_ONLY_INTERFACES, SourceConfig, SourceKind
 from .theme import C, icon, mono_font
 
 INTERFACES = {
@@ -37,7 +41,70 @@ INTERFACES = {
     "virtual": ("Virtual (pruebas)", "test"),
 }
 BITRATES = (125_000, 250_000, 500_000, 1_000_000)
-LOG_FILTER = "Logs CAN (*.asc *.blf *.log *.trc *.csv *.mf4 *.txt);;Todos (*.*)"
+LOG_FILTER = (
+    "Logs CAN (*.asc *.blf *.log *.trc *.csv *.mf4 *.txt *.xck *.xcz);;"
+    "AiM Sniffer (*.csv *.xck *.xcz *.mf4);;Todos (*.*)"
+)
+RECORD_FILTERS = (
+    "Vector ASC (*.asc)",
+    "Vector BLF (*.blf)",
+    "candump (*.log)",
+    "CSV python-can (*.csv)",
+    "CSV AiM Sniffer (*.csv)",
+    "PEAK TRC (*.trc)",
+)
+AIM_CSV_FILTER = "CSV AiM Sniffer (*.csv)"
+
+
+class RecordDialog(QDialog):
+    """Metadatos de la sesión y condiciones de parada de la grabación (referencia: AiM Sniffer / RaceStudio)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Grabar sesión")
+        settings = QSettings()
+        self.vehicle = QLineEdit(settings.value("record/vehicle", ""))
+        self.project = QLineEdit(settings.value("record/project", ""))
+        self.comment = QLineEdit()
+        self.comment.setPlaceholderText("p. ej. ralentí, frenadas, giro a tope")
+        self.stop_time = QDoubleSpinBox()
+        self.stop_time.setRange(0, 86_400)
+        self.stop_time.setDecimals(0)
+        self.stop_time.setSuffix(" s")
+        self.stop_time.setSpecialValueText("sin límite")
+        self.stop_frames = QSpinBox()
+        self.stop_frames.setRange(0, 2_000_000_000)
+        self.stop_frames.setSingleStep(10_000)
+        self.stop_frames.setSpecialValueText("sin límite")
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        form.addRow("Vehículo", self.vehicle)
+        form.addRow("Proyecto", self.project)
+        form.addRow("Comentario", self.comment)
+        form.addRow("Parar tras", self.stop_time)
+        form.addRow("Parar tras", self.stop_frames)
+        note = QLabel("Los metadatos se guardan junto a la grabación en <fichero>.json.")
+        note.setObjectName("muted")
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Grabar")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addWidget(note)
+        lay.addWidget(buttons)
+
+    def values(self) -> dict:
+        settings = QSettings()
+        settings.setValue("record/vehicle", self.vehicle.text())
+        settings.setValue("record/project", self.project.text())
+        return {
+            "vehicle": self.vehicle.text().strip(),
+            "project": self.project.text().strip(),
+            "comment": self.comment.text().strip(),
+            "stop_after_s": self.stop_time.value() or None,
+            "stop_after_frames": self.stop_frames.value() or None,
+        }
 
 
 class ConnectDialog(QDialog):
@@ -121,11 +188,31 @@ class ConnectDialog(QDialog):
         self.read_only.setChecked(True)
         detect = QPushButton("Detectar interfaces…")
         detect.clicked.connect(self._detect)
+        self.autobaud_btn = QPushButton("Auto")
+        self.autobaud_btn.setToolTip(
+            "Detecta la velocidad probando 500k, 250k, 125k y 1M en modo escucha\n"
+            "(solo en interfaces con modo escucha real, para no perturbar el bus)"
+        )
+        self.autobaud_btn.clicked.connect(self._autobaud)
+        self._autobaud_thread: threading.Thread | None = None
+        self._autobaud_cancel = threading.Event()
+        self._autobaud_result = None
+        self._autobaud_timer = QTimer(self)
+        self._autobaud_timer.setInterval(100)
+        self._autobaud_timer.timeout.connect(self._autobaud_poll)
+        bitrate_row = QHBoxLayout()
+        bitrate_row.addWidget(self.bitrate, 1)
+        bitrate_row.addWidget(self.autobaud_btn)
         form.addRow("Interfaz", self.iface)
         form.addRow("Canal", self.channel)
-        form.addRow("Bitrate", self.bitrate)
+        form.addRow("Bitrate", bitrate_row)
         form.addRow("", fd_row)
         form.addRow("", self.read_only)
+        self.listen_info = QLabel()
+        self.listen_info.setObjectName("muted")
+        self.listen_info.setWordWrap(True)
+        form.addRow("", self.listen_info)
+        self.read_only.toggled.connect(self._update_listen_info)
         form.addRow("", detect)
         warn = QLabel("Transmitir en el bus de un vehículo real puede provocar comportamientos peligrosos.")
         warn.setWordWrap(True)
@@ -155,6 +242,82 @@ class ConnectDialog(QDialog):
     def _on_iface(self) -> None:
         key = self.iface.currentData()
         self.channel.setText(INTERFACES.get(key, ("", ""))[1])
+        self._update_listen_info()
+
+    def _update_listen_info(self) -> None:
+        """Indica si la conexión será realmente silenciosa (sin ACK) o solo bloqueará la transmisión."""
+        if not hasattr(self, "listen_info"):
+            return
+        key = self.iface.currentData()
+        if not self.read_only.isChecked():
+            text, color = "Transmisión habilitada: el adaptador participa en el bus (envía ACK).", C.WARN
+        elif key in LISTEN_ONLY_INTERFACES:
+            text, color = "Modo escucha real: el adaptador no envía ACK ni tramas de error.", C.OK
+        else:
+            text, color = (
+                "Esta interfaz no ofrece modo escucha en python-can: solo se bloquea la transmisión "
+                "y el adaptador sigue enviando ACK.",
+                C.WARN,
+            )
+        self.listen_info.setText(text)
+        self.listen_info.setStyleSheet(f"color:{color}; background: transparent;")
+        self.autobaud_btn.setEnabled(supports_autobaud(key) and self._autobaud_thread is None)
+
+    def _autobaud(self) -> None:
+        """Auto Baud (referencia: AiM CANKey). Se ejecuta en un hilo para no bloquear la interfaz."""
+        key = self.iface.currentData()
+        if not supports_autobaud(key):
+            return
+        opener = make_bus_opener(key, self.channel.text().strip())
+        holder: dict[str, object] = {}
+
+        def work() -> None:
+            try:
+                holder["result"] = detect_bitrate(opener, cancel=self._autobaud_cancel)
+            except Exception as exc:  # noqa: BLE001 - el error se muestra en la UI
+                holder["error"] = exc
+
+        self._autobaud_result = holder
+        self._autobaud_cancel.clear()
+        self._autobaud_thread = threading.Thread(target=work, name="AutoBaud", daemon=True)
+        self._autobaud_thread.start()
+        self.autobaud_btn.setEnabled(False)
+        self.autobaud_btn.setText("…")
+        self.setCursor(Qt.CursorShape.BusyCursor)
+        self._autobaud_timer.start()
+
+    def done(self, result: int) -> None:
+        """Al cerrar el diálogo se cancela la detección y se libera el adaptador antes de conectar."""
+        thread = self._autobaud_thread
+        if thread is not None:
+            self._autobaud_cancel.set()
+            thread.join(timeout=2.0)
+            self._autobaud_timer.stop()
+            self._autobaud_thread = None
+            self.unsetCursor()
+        super().done(result)
+
+    def _autobaud_poll(self) -> None:
+        thread = self._autobaud_thread
+        if thread is None or thread.is_alive():
+            return
+        self._autobaud_timer.stop()
+        self._autobaud_thread = None
+        self.unsetCursor()
+        self.autobaud_btn.setText("Auto")
+        self._update_listen_info()
+        holder = self._autobaud_result or {}
+        if "error" in holder:
+            QMessageBox.warning(self, "Auto Baud", f"No se pudo abrir la interfaz: {holder['error']}")
+            return
+        result = holder.get("result")
+        if result is None:
+            return
+        if result.bitrate is not None:
+            idx = self.bitrate.findData(result.bitrate)
+            if idx >= 0:
+                self.bitrate.setCurrentIndex(idx)
+        QMessageBox.information(self, "Auto Baud", result.summary)
 
     def _browse(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Abrir log CAN", self.log_path.text(), LOG_FILTER)

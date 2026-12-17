@@ -15,13 +15,13 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QMainWindow,
     QMenu,
-    QFrame,
     QMessageBox,
     QSizePolicy,
     QSplitter,
@@ -33,15 +33,25 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..core.aim_formats import write_aim_csv
 from ..core.dbc import SignalDatabase
 from ..core.frame import CanFrame, MessageKey
-from ..core.sources import FrameSource, Recorder, SourceConfig, SourceKind, create_source
+from ..core.sources import FrameSource, Recorder, SessionMetadata, SourceConfig, SourceKind, create_source
 from ..core.store import MessageStore
-from .dialogs import LOG_FILTER, ConnectDialog, NewSignalDialog, TransmitPanel
+from .dialogs import (
+    AIM_CSV_FILTER,
+    LOG_FILTER,
+    RECORD_FILTERS,
+    ConnectDialog,
+    NewSignalDialog,
+    RecordDialog,
+    TransmitPanel,
+)
 from .inspector import Inspector
 from .models import ByteDelegate, IdFilterProxy, MessageTableModel, PlaceholderTable, TraceTableModel
 from .plot import PlotPanel
 from .stats import BusStatistics
+from .streamer_panel import StreamerPanel
 from .theme import C, app_icon, apply_theme, icon
 
 UI_INTERVAL_MS = 50  # 20 Hz
@@ -59,6 +69,7 @@ class MainWindow(QMainWindow):
         self.store = MessageStore()
         self.source: FrameSource | None = None
         self.recorder: Recorder | None = None
+        self._rec_err0 = 0
         self.db: SignalDatabase | None = None
         self.paused = False
         self.selected_key: MessageKey | None = None
@@ -117,7 +128,7 @@ class MainWindow(QMainWindow):
         self.msg_view.setSortingEnabled(True)
         self.msg_view.sortByColumn(MessageTableModel.COL_ID, Qt.SortOrder.AscendingOrder)
         self.msg_view.setItemDelegateForColumn(MessageTableModel.COL_DATA, ByteDelegate(self.store, self))
-        for col, width in ((0, 84), (1, 130), (2, 36), (3, 250), (4, 72), (5, 72), (6, 66), (7, 72)):
+        for col, width in ((0, 84), (1, 130), (2, 36), (3, 250), (4, 70), (5, 64), (6, 64), (7, 72), (8, 66), (9, 72)):
             self.msg_view.setColumnWidth(col, width)
         self.msg_view.horizontalHeader().setSectionResizeMode(MessageTableModel.COL_DATA, QHeaderView.ResizeMode.Stretch)
         self.msg_view.selectionModel().selectionChanged.connect(self._on_msg_selected)
@@ -209,6 +220,17 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.stats_dock)
         self.stats_dock.hide()
         self.tabifyDockWidget(self.tx_dock, self.stats_dock)
+
+        self.streamer_panel = StreamerPanel()
+        self.streamer_dock = QDockWidget("Streamer", self)
+        self.streamer_dock.setObjectName("streamerDock")
+        self.streamer_dock.setWidget(self.streamer_panel)
+        self.streamer_dock.setFeatures(
+            QDockWidget.DockWidgetFeature.DockWidgetClosable | QDockWidget.DockWidgetFeature.DockWidgetMovable
+        )
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.streamer_dock)
+        self.streamer_dock.hide()
+        self.tabifyDockWidget(self.tx_dock, self.streamer_dock)
         self.stats_dock.visibilityChanged.connect(
             lambda v: v and QTimer.singleShot(0, lambda: self.resizeDocks([self.stats_dock], [200], Qt.Orientation.Vertical))
         )
@@ -252,6 +274,9 @@ class MainWindow(QMainWindow):
         self.a_stats.setShortcut(QKeySequence("Ctrl+B"))
         self.a_stats.setToolTip("Estadísticas del bus  (Ctrl+B)")
         self._themed_icons += [(self.a_tx, "send", "muted"), (self.a_stats, "stats", "muted")]
+        self.a_streamer = self.streamer_dock.toggleViewAction()
+        self.a_streamer.setText("Streamer (reinyectar grabación)")
+        self.a_streamer.setShortcut(QKeySequence("Ctrl+Shift+T"))
         self.a_ref = act("Fijar referencia", "notch", self.set_reference, "N",
                          "Marcar lo que cambia ahora como ruido; después se resalta solo lo nuevo")
         self.a_unref = act("Quitar referencia", "unnotch", self.clear_reference, "Shift+N")
@@ -304,6 +329,7 @@ class MainWindow(QMainWindow):
             an.addSeparator() if a is None else an.addAction(a)
         v = m.addMenu("&Ver")
         v.addAction(self.a_tx)
+        v.addAction(self.a_streamer)
         theme_menu = v.addMenu("Tema")
         group = QActionGroup(self)
         current = str(QSettings().value("ui/theme", "system"))
@@ -372,6 +398,9 @@ class MainWindow(QMainWindow):
 
     def disconnect_source(self) -> None:
         source = self.source
+        # Primero se detiene todo lo que transmite, luego se cierra el bus.
+        self.tx_panel.stop()
+        self.streamer_panel.stop()
         if source is not None:
             try:
                 source.stop()
@@ -381,6 +410,7 @@ class MainWindow(QMainWindow):
             finally:
                 self.source = None
         self.tx_panel.stop()
+        self.streamer_panel.stop()
         self._update_state()
 
     def toggle_pause(self, checked: bool) -> None:
@@ -565,19 +595,40 @@ class MainWindow(QMainWindow):
             if self.recorder:
                 rec = self.recorder
                 self.recorder = None
+                if self.source is not None:
+                    rec.note_errors(max(0, self.source.error_frames - self._rec_err0))
                 rec.close()
                 self.statusBar().showMessage(f"Grabación guardada: {rec.path} ({rec.count} tramas)", 6000)
             self._update_state()
             return
-        default = f"captura_{time.strftime('%Y%m%d_%H%M%S')}.asc"
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Grabar en…", default, "Vector ASC (*.asc);;Vector BLF (*.blf);;candump (*.log);;CSV (*.csv);;PEAK TRC (*.trc)"
-        )
+        default = f"captura_{time.strftime('%Y-%m-%d_%H-%M-%S')}.asc"
+        filters = [f for f in RECORD_FILTERS if f != AIM_CSV_FILTER]  # la grabación en vivo usa python-can
+        path, _ = QFileDialog.getSaveFileName(self, "Grabar en…", default, ";;".join(filters))
         if not path:
             self.a_record.setChecked(False)
             return
+        dlg = RecordDialog(self)
+        if dlg.exec() != RecordDialog.DialogCode.Accepted:
+            self.a_record.setChecked(False)
+            return
+        opts = dlg.values()
+        src = self.source
+        cfg = src.config if src is not None else None
+        meta = SessionMetadata(
+            source=cfg.describe() if cfg else "",
+            interface=cfg.interface if cfg and cfg.kind is SourceKind.HARDWARE else (cfg.kind.value if cfg else ""),
+            channel=cfg.channel if cfg and cfg.kind is SourceKind.HARDWARE else "",
+            bitrate=cfg.bitrate if cfg else 0,
+            read_only=cfg.read_only if cfg else True,
+            vehicle=opts["vehicle"],
+            project=opts["project"],
+            comment=opts["comment"],
+        )
+        self._rec_err0 = src.error_frames if src is not None else 0
         try:
-            self.recorder = Recorder(path)
+            self.recorder = Recorder(
+                path, metadata=meta, stop_after_s=opts["stop_after_s"], stop_after_frames=opts["stop_after_frames"]
+            )
         except Exception as exc:  # noqa: BLE001
             self.a_record.setChecked(False)
             QMessageBox.critical(self, "No se pudo grabar", str(exc))
@@ -589,11 +640,18 @@ class MainWindow(QMainWindow):
         if not frames:
             QMessageBox.information(self, "Exportar", "La traza está vacía.")
             return
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Exportar traza", f"traza_{time.strftime('%Y%m%d_%H%M%S')}.asc",
-            "Vector ASC (*.asc);;Vector BLF (*.blf);;candump (*.log);;CSV (*.csv);;PEAK TRC (*.trc)",
+        path, chosen = QFileDialog.getSaveFileName(
+            self, "Exportar traza", f"traza_{time.strftime('%Y-%m-%d_%H-%M-%S')}.asc", ";;".join(RECORD_FILTERS)
         )
         if not path:
+            return
+        if chosen == AIM_CSV_FILTER:
+            try:
+                n = write_aim_csv(path, frames)
+            except Exception as exc:  # noqa: BLE001
+                QMessageBox.critical(self, "Exportar", str(exc))
+                return
+            self.statusBar().showMessage(f"Traza exportada en formato AiM: {path} ({n} tramas)", 6000)
             return
         try:
             rec = Recorder(path)
@@ -682,6 +740,10 @@ class MainWindow(QMainWindow):
                 self.a_record.setChecked(False)
                 self.toggle_record(False)
                 QTimer.singleShot(0, lambda e=str(exc): QMessageBox.critical(self, "Error de grabación", e))
+            else:
+                if self.recorder.stopped:  # condición de parada cumplida (tiempo o nº de tramas)
+                    self.a_record.setChecked(False)
+                    self.toggle_record(False)
         if not self.paused:
             new_keys = self.store.ingest(frames)
             self.msg_model.add_keys(new_keys)
@@ -786,6 +848,7 @@ class MainWindow(QMainWindow):
         can_tx = connected and self.source.can_transmit
         reason = "Sin conexión" if not connected else "La fuente actual no admite transmisión (solo lectura o log)"
         self.tx_panel.set_enabled(can_tx, reason)
+        self.streamer_panel.set_source(self.source)
 
     # ----------------------------------------------------------------- diálogos
     def show_help(self) -> None:
@@ -825,6 +888,7 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard_dbc():
             event.ignore()
             return
+        self.streamer_panel.stop()
         self.disconnect_source()
         if self.recorder:
             self.recorder.close()

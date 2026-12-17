@@ -19,6 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-qt>=4.4", "ruff>=0.5"]
+mf4 = ["asammdf>=7"]
 
 [project.gui-scripts]
 reversecan = "reversecan.__main__:main"

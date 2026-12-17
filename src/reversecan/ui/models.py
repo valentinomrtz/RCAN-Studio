@@ -23,8 +23,8 @@ ALIGN_LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 
 
 class MessageTableModel(QAbstractTableModel):
-    COLS = ("ID", "Mensaje", "Len", "Datos", "Ciclo (ms)", "Jitter (ms)", "Frec. (Hz)", "Recuento")
-    COL_ID, COL_NAME, COL_DLC, COL_DATA, COL_PERIOD, COL_JITTER, COL_FREQ, COL_COUNT = range(8)
+    COLS = ("ID", "Mensaje", "Len", "Datos", "Ciclo (ms)", "Mín (ms)", "Máx (ms)", "Jitter (ms)", "Frec. (Hz)", "Recuento")
+    COL_ID, COL_NAME, COL_DLC, COL_DATA, COL_PERIOD, COL_TMIN, COL_TMAX, COL_JITTER, COL_FREQ, COL_COUNT = range(10)
 
     def __init__(self, store: MessageStore):
         super().__init__()
@@ -102,6 +102,10 @@ class MessageTableModel(QAbstractTableModel):
                 return format_data(stats.data)
             if col == self.COL_PERIOD:
                 return f"{stats.period * 1000:.1f}" if stats.period else "—"
+            if col == self.COL_TMIN:
+                return f"{stats.cycle_min * 1000:.1f}" if stats.cycle_min else "—"
+            if col == self.COL_TMAX:
+                return f"{stats.cycle_max * 1000:.1f}" if stats.cycle_max else "—"
             if col == self.COL_JITTER:
                 return f"{stats.jitter * 1000:.2f}" if stats.jitter else "—"
             if col == self.COL_FREQ:
@@ -115,6 +119,8 @@ class MessageTableModel(QAbstractTableModel):
                 stats.dlc,
                 stats.data,
                 stats.period,
+                stats.cycle_min,
+                stats.cycle_max,
                 stats.jitter,
                 stats.frequency,
                 stats.count,
@@ -128,7 +134,8 @@ class MessageTableModel(QAbstractTableModel):
             if col == self.COL_DATA:
                 return self._mono
         if role == Qt.ItemDataRole.TextAlignmentRole:
-            right = (self.COL_DLC, self.COL_PERIOD, self.COL_JITTER, self.COL_FREQ, self.COL_COUNT)
+            right = (self.COL_DLC, self.COL_PERIOD, self.COL_TMIN, self.COL_TMAX, self.COL_JITTER, self.COL_FREQ,
+                     self.COL_COUNT)
             return ALIGN_RIGHT if col in right else ALIGN_LEFT
         if role == Qt.ItemDataRole.ForegroundRole:
             if col == self.COL_ID:
@@ -137,7 +144,8 @@ class MessageTableModel(QAbstractTableModel):
                 return QColor(C.EXT if stats.is_extended else C.TEXT)
             if col == self.COL_NAME:
                 return QColor(C.TEXT)
-            if col in (self.COL_PERIOD, self.COL_JITTER, self.COL_FREQ, self.COL_COUNT, self.COL_DLC):
+            if col in (self.COL_PERIOD, self.COL_TMIN, self.COL_TMAX, self.COL_JITTER, self.COL_FREQ, self.COL_COUNT,
+                       self.COL_DLC):
                 return QColor(C.MUTED)
         if role == Qt.ItemDataRole.ToolTipRole and col == self.COL_ID:
             kind = "Extendido (29 bit)" if stats.is_extended else "Estándar (11 bit)"

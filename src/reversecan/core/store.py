@@ -39,6 +39,7 @@ class MessageStats:
         "new_since_ref",
         "dt_min",
         "dt_max",
+        "jitter_ema",
     )
 
     def __init__(self, arbitration_id: int, is_extended: bool, history: int = DEFAULT_HISTORY):
@@ -59,8 +60,9 @@ class MessageStats:
         self.ref_flips: list[int] | None = None  # copia de bit_flips al fijar la referencia
         self.ref_count = 0
         self.new_since_ref = False  # ID que apareció después de fijar la referencia
-        self.dt_min = float("inf")
-        self.dt_max = 0.0
+        self.dt_min = float("inf")  # ciclo mínimo observado (TMin), s
+        self.dt_max = 0.0  # ciclo máximo observado (TMax), s
+        self.jitter_ema = 0.0
 
     @property
     def key(self) -> MessageKey:
@@ -80,11 +82,15 @@ class MessageStats:
             self.first_ts = frame.timestamp
         else:
             dt = frame.timestamp - self.last_ts
-            if dt > 0:
+            # Un hueco enorme (pausa de captura, bus parado) no es un ciclo: no contamina las estadísticas.
+            gap = self.period > 0 and self.count > 3 and dt > max(50 * self.period, 1.0)
+            if dt > 0 and not gap:
                 self.period = dt if self.count == 1 else self.period * 0.9 + dt * 0.1
                 # Jitter = media móvil de |dt - ciclo|: se recupera tras una pausa puntual.
                 dev = abs(dt - self.period)
-                self.dt_max = dev if self.count == 1 else self.dt_max * 0.95 + dev * 0.05
+                self.jitter_ema = dev if self.count == 1 else self.jitter_ema * 0.95 + dev * 0.05
+                self.dt_min = min(self.dt_min, dt)
+                self.dt_max = max(self.dt_max, dt)
             old = self.data
             for i in range(max(len(old), len(new))):
                 o = old[i] if i < len(old) else 0
@@ -134,6 +140,14 @@ class MessageStats:
     @property
     def jitter(self) -> float:
         """Desviación media del ciclo (s)."""
+        return self.jitter_ema
+
+    @property
+    def cycle_min(self) -> float:
+        return self.dt_min if self.dt_min != float("inf") else 0.0
+
+    @property
+    def cycle_max(self) -> float:
         return self.dt_max
 
     def bit_flip_ratio(self, byte_index: int, bit: int) -> float:

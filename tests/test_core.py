@@ -144,3 +144,15 @@ def test_add_signal_rejects_out_of_range_without_corrupting_db():
         db.add_signal((0x100, False), 2, "Overlap", 4, 8)  # se solapa con Ok
     assert db.signal_names((0x100, False)) == ["Ok"]
     assert db.decode_numeric((0x100, False), b"\x2a\x00")["Ok"] == 42
+
+
+def test_capture_gap_does_not_pollute_cycle_stats():
+    from reversecan.core.frame import CanFrame
+    from reversecan.core.store import MessageStore
+
+    store = MessageStore()
+    frames = [CanFrame(i * 0.01, 0x100, b"\x00") for i in range(20)]
+    frames.append(CanFrame(60.0, 0x100, b"\x00"))  # hueco de un minuto (pausa)
+    store.ingest(frames)
+    st = store.messages[(0x100, False)]
+    assert st.cycle_max < 0.02 and abs(st.period - 0.01) < 0.001

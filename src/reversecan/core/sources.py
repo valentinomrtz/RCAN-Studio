@@ -6,10 +6,13 @@ lotes con un temporizador, lo que mantiene la UI fluida aunque el bus vaya a mil
 
 from __future__ import annotations
 
+import json
 import queue
 import threading
 import time
-from dataclasses import dataclass, field
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
@@ -139,6 +142,7 @@ class HardwareSource(FrameSource):
         super().__init__(config)
         self._bus = None
         self.can_transmit = not config.read_only
+        self._tx_lock = threading.Lock()  # el Streamer y el panel de transmisión pueden enviar a la vez
 
     def open(self) -> None:
         import can
@@ -157,11 +161,10 @@ class HardwareSource(FrameSource):
         self._bus = can.Bus(**kwargs)
 
     def close(self) -> None:
-        if self._bus is not None:
-            try:
-                self._bus.shutdown()
-            finally:
-                self._bus = None
+        with self._tx_lock:
+            bus, self._bus = self._bus, None
+        if bus is not None:
+            bus.shutdown()
 
     def _run(self) -> None:
         bus = self._bus
@@ -194,20 +197,75 @@ class HardwareSource(FrameSource):
             raise PermissionError("Conexión en modo solo lectura")
         import can
 
-        assert self._bus is not None
-        self._bus.send(
-            can.Message(
-                arbitration_id=frame.arbitration_id,
-                data=frame.data,
-                is_extended_id=frame.is_extended,
-                is_fd=frame.is_fd,
-            )
+        msg = can.Message(
+            arbitration_id=frame.arbitration_id,
+            data=frame.data,
+            is_extended_id=frame.is_extended,
+            is_fd=frame.is_fd,
         )
+        with self._tx_lock:
+            if self._bus is None:
+                raise ConnectionError("La conexión está cerrada")
+            self._bus.send(msg)
         self.frames.put(frame)  # eco TX para verlo en la traza
 
 
+@dataclass
+class ReadCounters:
+    """Tramas de error y remotas descartadas al leer una grabación (y si se cortó por tamaño)."""
+
+    error_frames: int = 0
+    remote_frames: int = 0
+    truncated: bool = False
+
+
+def iter_recording(path: str | Path, counters: ReadCounters | None = None) -> Iterator[CanFrame]:
+    """Lee cualquier grabación soportada como ``CanFrame``.
+
+    Formatos AiM (CSV Sniffer, ``.xck``/``.xcz``, ``.mf4``) con el parser propio; el resto, con python-can.
+    Las tramas de error y remotas se cuentan en ``counters`` y no se devuelven.
+    """
+    from . import aim_formats
+
+    counters = counters if counters is not None else ReadCounters()
+    if aim_formats.can_read(str(path)):
+        yield from aim_formats.iter_aim_frames(str(path))
+        return
+    import can
+
+    with can.LogReader(str(path)) as reader:
+        for msg in reader:
+            if msg.is_error_frame:
+                counters.error_frames += 1
+                continue
+            if msg.is_remote_frame:
+                counters.remote_frames += 1
+                continue
+            yield CanFrame(
+                msg.timestamp,
+                msg.arbitration_id,
+                bytes(msg.data),
+                is_extended=msg.is_extended_id,
+                is_fd=msg.is_fd,
+                is_rx=msg.is_rx,
+                channel=str(msg.channel) if msg.channel is not None else "log",
+            )
+
+
+def load_recording(path: str | Path, limit: int = 5_000_000) -> tuple[list[CanFrame], ReadCounters]:
+    """Carga una grabación completa en memoria (para el Streamer)."""
+    counters = ReadCounters()
+    frames: list[CanFrame] = []
+    for frame in iter_recording(path, counters):
+        frames.append(frame)
+        if len(frames) >= limit:
+            counters.truncated = True
+            break
+    return frames, counters
+
+
 class LogFileSource(FrameSource):
-    """Reproduce un log (.asc, .blf, .log candump, .trc, .csv, .mf4...) respetando sus tiempos."""
+    """Reproduce un log (.asc, .blf, .log candump, .trc, .csv, .mf4, formatos AiM...) respetando sus tiempos."""
 
     def open(self) -> None:
         path = Path(self.config.log_path)
@@ -215,44 +273,27 @@ class LogFileSource(FrameSource):
             raise FileNotFoundError(f"No existe el fichero: {path}")
 
     def _run(self) -> None:
-        import can
-
         speed = self.config.replay_speed
         first_ts: float | None = None
         wall_start = time.perf_counter()
         count = 0
-        with can.LogReader(self.config.log_path) as reader:
-            for msg in reader:
-                if self._stop.is_set():
+        counters = ReadCounters()
+        for frame in iter_recording(self.config.log_path, counters):
+            if self._stop.is_set():
+                return
+            self.error_frames, self.remote_frames = counters.error_frames, counters.remote_frames
+            if first_ts is None:
+                first_ts = frame.timestamp
+            if speed > 0:
+                target = (frame.timestamp - first_ts) / speed
+                delay = target - (time.perf_counter() - wall_start)
+                if delay > 0.002 and self._stop.wait(delay):
                     return
-                if msg.is_error_frame:
-                    self.error_frames += 1
-                    continue
-                if msg.is_remote_frame:
-                    self.remote_frames += 1
-                    continue
-                if first_ts is None:
-                    first_ts = msg.timestamp
-                if speed > 0:
-                    target = (msg.timestamp - first_ts) / speed
-                    delay = target - (time.perf_counter() - wall_start)
-                    if delay > 0.002:
-                        if self._stop.wait(delay):
-                            return
-                self.frames.put(
-                    CanFrame(
-                        msg.timestamp,
-                        msg.arbitration_id,
-                        bytes(msg.data),
-                        is_extended=msg.is_extended_id,
-                        is_fd=msg.is_fd,
-                        is_rx=msg.is_rx,
-                        channel=str(msg.channel) if msg.channel is not None else "log",
-                    )
-                )
-                count += 1
-                if speed <= 0 and count % 5000 == 0:
-                    time.sleep(0)  # cede el GIL a la UI
+            self.frames.put(frame)
+            count += 1
+            if speed <= 0 and count % 5000 == 0:
+                time.sleep(0)  # cede el GIL a la UI
+        self.error_frames, self.remote_frames = counters.error_frames, counters.remote_frames
         self.events.put(("finished", f"Reproducción terminada: {count} tramas"))
 
 
@@ -264,20 +305,97 @@ def create_source(config: SourceConfig) -> FrameSource:
     return HardwareSource(config)
 
 
-class Recorder:
-    """Graba tramas a cualquier formato que soporte python-can (según la extensión)."""
+@dataclass
+class SessionMetadata:
+    """Metadatos de una sesión de grabación (se guardan en el sidecar ``<fichero>.json``)."""
 
-    def __init__(self, path: str):
+    started_at: str = ""
+    source: str = ""
+    interface: str = ""
+    channel: str = ""
+    bitrate: int = 0
+    read_only: bool = True
+    vehicle: str = ""
+    project: str = ""
+    comment: str = ""
+    app_version: str = ""
+    format: str = ""
+    # Se rellenan al cerrar
+    ended_at: str = ""
+    frame_count: int = 0
+    error_frames: int = 0
+    duration_s: float = 0.0
+    stop_reason: str = ""
+
+
+def default_recording_name(directory: str | Path, ext: str = ".asc", now: datetime | None = None) -> str:
+    """Ruta tipo ``<dir>/captura_2026-12-17_15-42-07.asc``."""
+    now = now or datetime.now()
+    if ext and not ext.startswith("."):
+        ext = "." + ext
+    return str(Path(directory) / f"captura_{now:%Y-%m-%d_%H-%M-%S}{ext}")
+
+
+class Recorder:
+    """Graba tramas a cualquier formato que soporte python-can (según la extensión).
+
+    Escribe además un sidecar ``<path>.json`` con metadatos de sesión y admite condiciones de
+    parada por número de tramas o por duración (tiempo de las tramas relativo a la primera).
+    """
+
+    def __init__(
+        self,
+        path: str,
+        metadata: SessionMetadata | None = None,
+        stop_after_s: float | None = None,
+        stop_after_frames: int | None = None,
+    ):
         import can
+
+        import reversecan
 
         self.path = path
         self.count = 0
+        self.error_frames = 0
+        self.stop_after_s = stop_after_s
+        self.stop_after_frames = stop_after_frames
+        self.stop_reason = ""
+        self.metadata = metadata or SessionMetadata()
+        md = self.metadata
+        md.started_at = md.started_at or datetime.now().isoformat(timespec="seconds")
+        md.app_version = md.app_version or getattr(reversecan, "__version__", "")
+        md.format = md.format or Path(path).suffix.lower()
+        self._first_ts: float | None = None
+        self._last_ts: float | None = None
         self._logger = can.Logger(path)
+        self._write_sidecar()
+
+    @property
+    def stopped(self) -> bool:
+        return bool(self.stop_reason)
+
+    @property
+    def sidecar_path(self) -> str:
+        return self.path + ".json"
+
+    def note_errors(self, n: int) -> None:
+        """Acumula tramas de error vistas (no se escriben en el fichero)."""
+        self.error_frames += max(0, int(n))
 
     def write(self, frames: list[CanFrame]) -> None:
         import can
 
+        if self._logger is None or self.stopped:
+            return
         for f in frames:
+            if self.stop_after_frames is not None and self.count >= self.stop_after_frames:
+                self.stop_reason = "frames"
+                break
+            if self._first_ts is None:
+                self._first_ts = f.timestamp
+            if self.stop_after_s is not None and f.timestamp - self._first_ts > self.stop_after_s:
+                self.stop_reason = "time"
+                break
             self._logger.on_message_received(
                 can.Message(
                     timestamp=f.timestamp,
@@ -289,9 +407,27 @@ class Recorder:
                     channel=f.channel or None,
                 )
             )
-        self.count += len(frames)
+            self.count += 1
+            self._last_ts = f.timestamp
+        if not self.stopped and self.stop_after_frames is not None and self.count >= self.stop_after_frames:
+            self.stop_reason = "frames"
+
+    def _write_sidecar(self) -> None:
+        md = self.metadata
+        md.frame_count = self.count
+        md.error_frames = self.error_frames
+        if self._first_ts is not None and self._last_ts is not None:
+            md.duration_s = round(self._last_ts - self._first_ts, 6)
+        try:
+            with open(self.sidecar_path, "w", encoding="utf-8") as fh:
+                json.dump(asdict(md), fh, indent=2, ensure_ascii=False)
+        except OSError:
+            pass  # el sidecar es accesorio: nunca debe romper la grabación
 
     def close(self) -> None:
         logger, self._logger = self._logger, None
         if logger is not None:
             logger.stop()
+            self.metadata.ended_at = datetime.now().isoformat(timespec="seconds")
+            self.metadata.stop_reason = self.stop_reason or "manual"
+            self._write_sidecar()

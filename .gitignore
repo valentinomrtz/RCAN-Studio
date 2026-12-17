@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+# Capturas locales (pueden contener datos de un vehículo real)
+captures/
+captura_*.*
+traza_*.*

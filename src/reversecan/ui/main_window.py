@@ -68,6 +68,7 @@ from .inspector import Inspector
 from .learn_dialog import LearnDialog
 from .models import ByteDelegate, IdFilterProxy, MessageTableModel, PlaceholderTable, TraceTableModel
 from .plot import PlotPanel
+from .reference_dialog import ReferenceDialog
 from .stats import BusStatistics
 from .streamer_panel import StreamerPanel
 from .theme import C, app_icon, apply_theme, icon
@@ -487,8 +488,11 @@ class MainWindow(QMainWindow):
         self.a_autodbc = QAction("Proponer DBC…", self, shortcut=QKeySequence("Ctrl+Shift+D"),
                                  triggered=self.open_autodbc)
         self.a_autodbc.setStatusTip("Propone las señales de cada ID a partir del tráfico capturado")
+        self.a_reference = QAction("Identificar con referencia…", self, shortcut=QKeySequence("Ctrl+Shift+R"),
+                                   triggered=self.open_reference)
+        self.a_reference.setStatusTip("Qué señal es la velocidad (u otra magnitud) y su escala, a partir de un CSV o una curva")
         for a in (self.a_ref, self.a_unref, self.a_ref_only, None, self.a_marker, self.a_clear_markers, None,
-                  self.a_learn, self.a_finder, self.a_compare, self.a_autodbc, None, self.a_note, None, self.a_stats):
+                  self.a_learn, self.a_finder, self.a_compare, self.a_autodbc, self.a_reference, None, self.a_note, None, self.a_stats):
             an.addSeparator() if a is None else an.addAction(a)
         v = m.addMenu("&Ver")
         v.addAction(self.a_tx)
@@ -1035,6 +1039,22 @@ class MainWindow(QMainWindow):
         dlg.status.setText(text + ". Guarda el DBC para conservarlas.")
         self.statusBar().showMessage(text, 8000)
 
+    def open_reference(self) -> None:
+        if not self.store.messages:
+            QMessageBox.information(self, "Identificar con referencia", "Primero captura tráfico (o abre una grabación).")
+            return
+        dlg = ReferenceDialog(self.store, self._plot_series_data, self)
+        dlg.createRequested.connect(lambda key, dlc, values, d=dlg: self._on_reference_create(key, dlc, values, d))
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dlg.show()
+
+    def _on_reference_create(self, key: MessageKey, dlc: int, values: dict, dlg: ReferenceDialog) -> None:
+        if self.add_signal_to_db(key, dlc, values):
+            self.focus_id(key)
+            msg = f"{values['name']} creada en {format_id(*key)}h · factor {values['scale']:g}, offset {values['offset']:g}"
+            dlg.status.setText(msg + ". Guarda el DBC para conservarla.")
+            self.statusBar().showMessage(msg, 8000)
+
     def _on_compare_id(self, key: MessageKey, dlg: CompareDialog) -> None:
         if self.focus_id(key):
             return
@@ -1344,7 +1364,7 @@ class MainWindow(QMainWindow):
             "correlaciona con otra señal. <b>M</b> añade un marcador de evento; <b>F2</b> anota un ID.</p>"
             "<p><b>Atajos:</b> Ctrl+K conectar · Espacio pausar · Ctrl+L limpiar · N / Shift+N referencia · "
             "Ctrl+R grabar · Ctrl+D DBC · Ctrl+S guardar DBC · Ctrl+B estadísticas · Ctrl+T transmitir · Ctrl+F filtrar · "
-            "Ctrl+G buscador · Ctrl+Shift+A asignar funciones · Ctrl+Shift+C comparar capturas · Ctrl+Shift+D proponer DBC · "
+            "Ctrl+G buscador · Ctrl+Shift+A asignar funciones · Ctrl+Shift+C comparar capturas · Ctrl+Shift+D proponer DBC · Ctrl+Shift+R identificar con referencia · "
             "Ctrl+Shift+S/O proyecto</p>",
         )
 

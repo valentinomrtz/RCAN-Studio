@@ -56,6 +56,7 @@ sniffer CAN genérico (PEAK, Kvaser, Vector, CANable…) y no depende de softwar
 | **Buscador de señales** | Tres búsquedas en un panel (`Ctrl+G`): **Estado A/B** ordena los bits y bytes que mejor separan dos momentos; **Por valor** busca un valor conocido (p. ej. 87 km/h) y se refina en sucesivas lecturas; **Correlación** compara cada campo con una señal ya graficada. | SavvyCAN *Range State*, Cabana |
 | **Comparar capturas** | Diferencias entre dos grabaciones: IDs que solo aparecen en una, cambios de ciclo y bytes cuyo rango de valores difiere. Informe copiable (`Ctrl+Shift+C`). | SavvyCAN *File Comparator* |
 | **Proponer DBC** | Sin DBC del coche: propone las señales de cada ID a partir del tráfico (dónde empieza y acaba cada una, orden Intel/Motorola, signo, contadores y checksums), con un indicador de fiabilidad. Un clic las pasa al DBC. Medido con datos reales en `bench/`: 73 % de señales exactas en un Toyota RAV4 y 89 % en un Honda Civic (`Ctrl+Shift+D`). | CAN-D (Verma et al., IEEE TVT 2021) |
+| **Identificar con referencia** | ¿Cuál es la velocidad? Cargas un CSV con una magnitud medida por otro medio (GPS del móvil, lector OBD-II, otro registrador) o eliges una curva, y la aplicación ordena las señales del bus por parecido, estima el desfase entre relojes y calcula factor y offset (redondeados a valores típicos de DBC: 0,01, 1/256…). Un clic crea la señal ya escalada (`Ctrl+Shift+R`). | LibreCAN, CAN-D (paso 4) |
 | **Notas por ID** | `F2` anota un ID («ABS», «puerta»). La nota aparece en la lista, en la traza y en el inspector, sin necesidad de DBC. | Wireshark *packet comments* |
 | **Marcadores de evento** | `M` deja una marca con etiqueta en la gráfica («freno», «gira izq.») y la guarda con la grabación. | Vector *Markers* |
 
@@ -208,7 +209,7 @@ no se usa ni se necesita su hardware ni su software.
 | Guía paso a paso | `Shift+F1` | Asignar funciones | `Ctrl+Shift+A` |
 | Buscador de señales | `Ctrl+G` | Comparar capturas | `Ctrl+Shift+C` |
 | Nota del ID | `F2` | Marcador de evento | `M` |
-| Proponer DBC | `Ctrl+Shift+D` | | |
+| Proponer DBC | `Ctrl+Shift+D` | Identificar con referencia | `Ctrl+Shift+R` |
 | Buscar en la traza | `Ctrl+Shift+F`, `F3` / `Shift+F3` | Guardar / abrir proyecto | `Ctrl+Shift+S` / `Ctrl+Shift+O` |
 
 **Sintaxis del filtro:** `c4, 1a0` muestra esos IDs, `-25` excluye uno y `engine` busca por nombre del DBC.
@@ -230,6 +231,7 @@ src/reversecan/
 │   ├── learn.py          Modo aprendizaje (reposo → acción → soltar → asignar)
 │   ├── compare.py        Comparación de capturas
 │   ├── autodbc.py        Propuesta automática de señales (CAN-D): estadística de bits, cortes, orden, signo
+│   ├── meaning.py        Identificar una señal y su escala con una referencia externa (desfase, r, ajuste)
 │   ├── export.py         Exportación de señales decodificadas a CSV
 │   ├── project.py        Ficheros de proyecto .rcproj y notas por ID
 │   └── simulator.py      Vehículo simulado

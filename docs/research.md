@@ -183,6 +183,19 @@ Implementado en `src/reversecan/core/autodbc.py` y en el diálogo «Proponer DBC
 - **Rendimiento.** Proponer DBC para los 90 IDs del RAV4 tarda unos 2 s; acumular la estadística
   cuesta ~32 KB por ID.
 
+## Fase 3a: identificar con referencia (hecho)
+`src/reversecan/core/meaning.py` y el diálogo «Identificar con referencia» (`Ctrl+Shift+R`).
+- Candidatas = las señales que propone `autodbc`. Son ~5× menos que los campos byte/u16 del buscador
+  actual y tienen los límites correctos, así que el ranking es más limpio: 7/8 frente a 5/8.
+- El desfase de reloj se estima una vez (FFT, pico medio de las 5 candidatas más claras) y después
+  cada señal se afina ±1 s. Con candidatas por bytes, el pico se equivocó en una referencia (−49 s).
+- Escala: la regresión lineal da factores como 0,0099954; se sustituyen por el valor «redondo» más
+  cercano si el RMS no crece más de un 2 %.
+- **Hallazgo:** comma2k19 muestra que opendbc tiene huecos y etiquetas dudosas (Civic, 0x094). La app
+  puede ayudar a mejorar DBC existentes, no solo a crearlos.
+- **Fase 3b, pendiente:** cadena causal sin referencias (PicaCAN). Ahora que 3a funciona tan bien con
+  referencias baratas (GPS del móvil), su valor es menor; se reevaluará tras la fase 4.
+
 ## Pendientes de leer (de acceso abierto, para fases posteriores)
 - CANHunter (NDSS 2020, 10.14722/ndss.2020.24231): comandos CAN extraídos de apps móviles.
 - CANvas (USENIX Security 2019) y CIDS (Cho y Shin, USENIX Security 2016): mapa de ECUs por temporización (fase 6).

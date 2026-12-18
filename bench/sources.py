@@ -203,6 +203,53 @@ def comma2k19_trace(dataset: Dataset, segments: int, log=print) -> Trace:
     return Trace(t[keep][order], addr[keep][order], data[keep][order], dataset.description)
 
 
+REF_FILES = {
+    "gnss": "GNSS/live_gnss_ublox",
+    "gyro": "IMU/gyro",
+    "accel": "IMU/accelerometer",
+}
+
+
+def comma2k19_references(dataset: Dataset, segments: int, log=print) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Magnitudes medidas sin pasar por el CAN, con el mismo reloj que las tramas.
+
+    ``gps_speed`` (m/s, u-blox), ``gyro_x/y/z`` (rad/s) y ``accel_x/y/z`` (m/s², ejes del dispositivo).
+    """
+    seg_dir = cache_dir() / "comma2k19" / f"chunk{dataset.chunk}"
+    names = (seg_dir / "segments.txt").read_text(encoding="utf-8").splitlines()
+    first_route = _segment_key(names[0])[0]
+    chosen = [n for n in names if _segment_key(n)[0] == first_route][:segments]
+    zf = None
+    parts: dict[str, list] = {k: [] for k in REF_FILES}
+    for name in chosen:
+        local = seg_dir / (re.sub(r"[^A-Za-z0-9.-]+", "_", name) + ".refs.npz")
+        if not local.exists():
+            if zf is None:
+                zf = zipfile.ZipFile(io.BufferedReader(_RemoteFile(C2K19_URL.format(chunk=dataset.chunk)), 1 << 20))
+            arrays = {}
+            for key, path in REF_FILES.items():
+                for field in ("t", "value"):
+                    raw = zf.read(f"{name}/processed_log/{path}/{field}")
+                    arrays[f"{key}_{field}"] = np.load(io.BytesIO(raw), allow_pickle=False)
+            np.savez_compressed(local, **arrays)
+            log(f"  referencias de {name.split('/', 1)[1]}")
+        with np.load(local, allow_pickle=False) as z:
+            for key in REF_FILES:
+                parts[key].append((z[f"{key}_t"], z[f"{key}_value"]))
+    out = {}
+    for key, chunks in parts.items():
+        t = np.concatenate([c[0] for c in chunks]).astype(np.float64)
+        v = np.concatenate([c[1] for c in chunks]).astype(np.float64)
+        order = np.argsort(t, kind="stable")
+        t, v = t[order], v[order]
+        if key == "gnss":
+            out["gps_speed"] = (t, v[:, 2])
+        else:
+            for i, axis in enumerate("xyz"):
+                out[f"{key}_{axis}"] = (t, v[:, i])
+    return out
+
+
 # --------------------------------------------------------------------------- sintético
 def simulator_trace(seconds: float = 120.0, seed: int = 7) -> tuple[Trace, object]:
     """Tráfico del simulador de la app y su DBC «solución» (``examples/demo_vehicle.dbc``)."""

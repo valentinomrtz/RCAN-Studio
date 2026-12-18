@@ -25,6 +25,21 @@ señales en el DBC.
 La estadística se acumula durante **toda la captura** (por lotes de 256 tramas, ~32 KB por ID), no
 solo sobre el historial que se grafica: el método necesita miles de tramas por ID.
 
+#### Identificar con referencia: `Ctrl+Shift+R` (Análisis › Identificar con referencia…)
+Para saber **qué señal es la velocidad** (o las RPM, el volante, la aceleración…) y con qué escala.
+- La referencia es una magnitud medida por otro medio: un **CSV** (detecta separador `,`/`;`/tabulador,
+  decimal con coma y la columna de tiempo, en s o ms) o una **curva de la gráfica**.
+- **Relojes distintos:** si el CSV empezó con la captura se alinean los inicios, y además se busca
+  automáticamente el desfase (hasta ±60 s por defecto) por correlación cruzada.
+- Ordena las señales propuestas por correlación, con retardo fino de ±1 s, y ajusta
+  `referencia = factor · bruto + offset`. El factor se redondea a un valor típico de DBC (0,01, 0,25,
+  1/256…) y el offset a 0 cuando eso no empeora el ajuste más de un 2 %.
+- «Crear señal en el DBC» la añade con nombre, unidad, factor y offset.
+- En el banco (`python -m bench.meaning`, referencias de GPS e IMU de comma2k19 y reloj desplazado
+  42,3 s), acierta 7 de 8 magnitudes en el RAV4 y el Civic, con el desfase recuperado a ±0,2 s. La
+  octava es una aceleración lateral que la app encuentra en unos bits que **no están en el DBC de
+  opendbc**. El buscador por bytes que ya existía acierta 5 de 8.
+
 #### Banco de pruebas (`bench/`) y notas de investigación (`docs/research.md`)
 - Mide los detectores de señales con datos reales (comma2k19: Toyota RAV4 y Honda Civic) contra los
   DBC de opendbc. Descarga solo lo necesario (~1 MB por minuto de conducción).

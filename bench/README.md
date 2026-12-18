@@ -44,6 +44,24 @@ Se ejecuta desde la raíz del repositorio con el entorno de la app (`.venv`).
 Para añadir uno, se registra una función `bits -> list[SignalLayout]` en `DETECTORS`
 (`bench/detectors.py`).
 
+## Fase 3a: identificar con referencia (`python -m bench.meaning`)
+
+Referencias medidas sin pasar por el CAN (GPS u-blox, giróscopo y acelerómetro del dispositivo
+comma), con el reloj desplazado 42,3 s para obligar a estimar el desfase. Para cada referencia se
+toman como correctas las señales del DBC con |r| ≥ 0,9 × la mejor; si ninguna llega a 0,5, la
+magnitud no está en el bus y no se puntúa (giro en x/y y aceleración vertical).
+
+| | Bytes (buscador actual) | Señales propuestas (`meaning.py`) |
+|---|---:|---:|
+| RAV4: 1.ª candidata correcta | 3/4 | **4/4** |
+| Civic: 1.ª candidata correcta | 2/4 | **3/4** (+1 fuera del DBC) |
+| Error del desfase estimado | hasta 49 s | **≤ 0,2 s** |
+| Tiempo por referencia (20 min) | 18–31 s | **3–6 s** |
+
+«Fuera del DBC»: en el Civic, la aceleración lateral del IMU se parece más (r = 0,82) a los bits
+20–29 del ID 0x094 (no definidos en opendbc) que a ninguna señal del DBC. La señal llamada
+`LAT_ACCEL` (r = 0,68) se comporta en realidad como la guiñada (r = 0,99 con el giróscopo z).
+
 ## Resultados de partida (17-12-2026, 20 min por coche)
 
 | Conjunto | Detector | F1 f+ | F1 f− | Cortes f− | Señales exactas | Error de señal |

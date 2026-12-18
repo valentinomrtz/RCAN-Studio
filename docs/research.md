@@ -241,6 +241,21 @@ de 16 bits gana, como debe.
   los de 40 y 100 ms se desvían ~6 ppm. Parece que algunas tareas no son múltiplos exactos del
   periodo base. Por eso la tolerancia no baja de 3 ppm.
 
+## Patentes de CAN-D (revisión preliminar, 18-12-2026)
+No es asesoramiento legal. Resumen hecho con Google Patents y OSTI; no se han leído los PDF completos
+ni se ha consultado Espacenet.
+- **US 11,780,389 B2** (OSTI 2293690), concedida el 10-10-2023 a UT-Battelle. Sus reivindicaciones
+  independientes exigen un clasificador que aprende las probabilidades de frontera y el
+  emparejamiento con series físicas etiquetadas. La app usa umbrales fijos, sin clasificador; hay un
+  argumento razonable de no infracción literal, aunque no se descartan los equivalentes.
+- **US 12,065,088 B2** (OSTI 2542501), continuación concedida el 20-08-2024. Reivindica un sistema
+  que genera, para cada ID, una definición con inicio, longitud, orden de bytes y signo. Es más amplia
+  y es **el riesgo principal**.
+- US 12,282,548 B2 trata la detección de intrusiones y no afecta a la app.
+- No se ha encontrado familia EP/WO: en principio, solo tienen efecto en EE. UU.
+- Hecho: aviso en el README. Pendiente antes de cualquier uso comercial: leer las reivindicaciones
+  completas, confirmar en Espacenet y consultar a un abogado de patentes.
+
 ## Pendientes de leer (de acceso abierto, para fases posteriores)
 - CANHunter (NDSS 2020, 10.14722/ndss.2020.24231): comandos CAN extraídos de apps móviles.
 - CANvas (USENIX Security 2019) y CIDS (Cho y Shin, USENIX Security 2016): mapa de ECUs por temporización (fase 6).

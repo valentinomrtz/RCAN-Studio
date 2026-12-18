@@ -288,6 +288,16 @@ ruff check src      # lint
 > transmisión en un banco o con el vehículo inmovilizado, y solo en equipos propios o con
 > autorización expresa.
 
+### Patentes
+
+«Proponer DBC» reimplementa, sin el clasificador aprendido, la heurística de delimitación de señales
+de CAN-D (Verma et al., IEEE TVT 2021). UT-Battelle tiene patentes en EE. UU. sobre ese método:
+**US 11,780,389 B2** («Controller area network decoder (CAN-D)») y su continuación **US 12,065,088 B2**
+(«System for controller area network payload decoding»), esta última con reivindicaciones amplias. No
+se ha encontrado familia europea (EP/WO). La licencia de este proyecto **no concede ninguna licencia
+de patente**. El uso personal, docente o de investigación es el previsto. Antes de un uso comercial o
+de distribuir dirigido a EE. UU., consulta a un abogado de patentes. Esto no es asesoramiento legal.
+
 ## Referencias
 
 - [SavvyCAN](https://www.savvycan.com/docs/): Sniffer con notch, Range State, comparación de capturas

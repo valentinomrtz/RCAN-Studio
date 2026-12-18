@@ -11,7 +11,7 @@ def _windows_app_id() -> None:
         try:
             import ctypes
 
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ReverseCanEngineering.ReverseCANStudio")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("RCAN.Studio")
         except (AttributeError, OSError):
             pass
 
@@ -24,6 +24,19 @@ def _project_argument() -> str | None:
     return None
 
 
+def _migrate_settings() -> None:
+    """Hasta la 0.4.0 la aplicación se llamaba «ReverseCAN Studio»: copia sus ajustes (notas, tema, guía…)."""
+    from PySide6.QtCore import QSettings
+
+    new = QSettings()
+    if new.allKeys():
+        return
+    old = QSettings("ReverseCanEngineering", "ReverseCAN Studio")
+    for key in old.allKeys():
+        new.setValue(key, old.value(key))
+    new.sync()
+
+
 def main() -> int:
     _windows_app_id()
     from PySide6.QtWidgets import QApplication
@@ -32,10 +45,12 @@ def main() -> int:
     from .ui.theme import app_icon, apply_theme
     from .ui.tour import tour_seen
 
-    QApplication.setOrganizationName("ReverseCanEngineering")
-    QApplication.setApplicationName("ReverseCAN Studio")
+    QApplication.setOrganizationName("RCAN")
+    QApplication.setApplicationName("RCAN Studio")
     app = QApplication(sys.argv)
     from PySide6.QtCore import QSettings, QTimer
+
+    _migrate_settings()
 
     apply_theme(app, str(QSettings().value("ui/theme", "system")))
     app.setWindowIcon(app_icon())

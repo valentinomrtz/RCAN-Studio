@@ -71,7 +71,7 @@ def build_steps(win) -> list[TourStep]:
 
     return [
         TourStep(
-            "Bienvenido a ReverseCAN Studio",
+            "Bienvenido a RCAN Studio",
             "Esta guía te lleva por el flujo completo de ingeniería inversa en unos minutos: conectar, "
             "localizar qué ID cambia con una acción, aislar los bits y convertirlos en una señal.<br><br>"
             "Puedes hacer cada paso tú mismo (la guía lo detecta) o usar el botón que lo hace por ti. "

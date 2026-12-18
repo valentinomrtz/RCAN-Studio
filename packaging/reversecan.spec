@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-# Especificación de PyInstaller para ReverseCAN Studio.
+# Especificación de PyInstaller para RCAN Studio.
 # Uso: pyinstaller packaging/reversecan.spec --noconfirm   (o scripts/build.ps1, que hace todo)
 #
 # Modo «carpeta» (onedir): arranca en ~1 s. Un único .exe (onefile) tendría que descomprimir
@@ -43,12 +43,12 @@ VSVersionInfo(
   kids=[
     StringFileInfo([StringTable('0C0A04B0', [
       StringStruct('CompanyName', 'Valentino Martínez Linares'),
-      StringStruct('FileDescription', 'ReverseCAN Studio'),
+      StringStruct('FileDescription', 'RCAN Studio'),
       StringStruct('FileVersion', '{VERSION}'),
-      StringStruct('InternalName', 'ReverseCAN Studio'),
+      StringStruct('InternalName', 'RCAN Studio'),
       StringStruct('LegalCopyright', '© 2026 Valentino Martínez Linares'),
-      StringStruct('OriginalFilename', 'ReverseCAN Studio.exe'),
-      StringStruct('ProductName', 'ReverseCAN Studio'),
+      StringStruct('OriginalFilename', 'RCAN Studio.exe'),
+      StringStruct('ProductName', 'RCAN Studio'),
       StringStruct('ProductVersion', '{VERSION}')])]),
     VarFileInfo([VarStruct('Translation', [0x0C0A, 1200])])
   ]
@@ -84,10 +84,10 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="ReverseCAN Studio",
+    name="RCAN Studio",
     icon=str(ROOT / "packaging" / "reversecan.ico"),
     version=str(version_file),
     console=False,  # aplicación de ventana: sin consola negra detrás
     upx=False,
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="ReverseCAN Studio", upx=False)
+coll = COLLECT(exe, a.binaries, a.datas, name="RCAN Studio", upx=False)

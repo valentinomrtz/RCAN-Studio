@@ -1,4 +1,4 @@
-"""Ventana principal de ReverseCAN Studio."""
+"""Ventana principal de RCAN Studio."""
 
 from __future__ import annotations
 
@@ -108,7 +108,7 @@ def save_notes(notes: dict[MessageKey, str]) -> None:
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("ReverseCAN Studio")
+        self.setWindowTitle("RCAN Studio")
         self.setWindowIcon(app_icon())
         self.resize(1480, 900)
 
@@ -645,7 +645,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Guardar proyecto", "Antes guarda el DBC (Ctrl+S) para que el proyecto lo enlace.")
             self.save_dbc()
         start = self._project_path or str(Path.home() / f"proyecto{PROJECT_EXT}")
-        path, _ = QFileDialog.getSaveFileName(self, "Guardar proyecto", start, f"Proyecto ReverseCAN (*{PROJECT_EXT})")
+        path, _ = QFileDialog.getSaveFileName(self, "Guardar proyecto", start, f"Proyecto RCAN (*{PROJECT_EXT})")
         if not path:
             return
         if not path.endswith(PROJECT_EXT):
@@ -662,7 +662,7 @@ class MainWindow(QMainWindow):
     def open_project(self, path: str | None = None) -> None:
         if not path:
             path, _ = QFileDialog.getOpenFileName(
-                self, "Abrir proyecto", self._project_path or str(Path.home()), f"Proyecto ReverseCAN (*{PROJECT_EXT})"
+                self, "Abrir proyecto", self._project_path or str(Path.home()), f"Proyecto RCAN (*{PROJECT_EXT})"
             )
         if not path:
             return
@@ -701,7 +701,7 @@ class MainWindow(QMainWindow):
         self._apply_db_columns()
         self.msg_model.refresh()
         self.trace_model.refresh_names()
-        self.setWindowTitle(f"{Path(path).stem} — ReverseCAN Studio")
+        self.setWindowTitle(f"{Path(path).stem} — RCAN Studio")
         self.statusBar().showMessage(f"Proyecto abierto: {path}", 5000)
 
     def _remember_recent(self, path: str) -> None:
@@ -1453,8 +1453,8 @@ class MainWindow(QMainWindow):
     def show_about(self) -> None:
         QMessageBox.about(
             self,
-            "Acerca de ReverseCAN Studio",
-            f"<h3>ReverseCAN Studio {__version__}</h3>"
+            "Acerca de RCAN Studio",
+            f"<h3>RCAN Studio {__version__}</h3>"
             "<p>Herramienta de análisis e ingeniería inversa de bus CAN.</p>"
             "<p>Flujo inspirado en SavvyCAN (Sniffer), Cabana (mapa de bits y señales), "
             "Vector CANalyzer (estadísticas, cursores), PCAN-View y Wireshark (referencia de tiempo).</p>"

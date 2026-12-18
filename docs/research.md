@@ -1,6 +1,6 @@
 # Investigación (fase 0): ingeniería inversa automática de CAN
 
-Estado de la literatura y de los datos públicos que sirven para la siguiente versión de ReverseCAN Studio.
+Estado de la literatura y de los datos públicos que sirven para la siguiente versión de RCAN Studio.
 Las cifras se copian de las fuentes; las marcadas con ⚠ vienen de lecturas parciales y hay que verificarlas.
 Los PDF de pago los aportó el usuario y no se incluyen en el repositorio.
 
@@ -240,6 +240,17 @@ de 16 bits gana, como debe.
 - **Dispersión dentro de una ECU:** en el VSA del Civic, los IDs de 20 ms coinciden a 0,3 ppm, pero
   los de 40 y 100 ms se desvían ~6 ppm. Parece que algunas tareas no son múltiplos exactos del
   periodo base. Por eso la tolerancia no baja de 3 ppm.
+
+## Validación del CRC-8 con datos reales (18-12-2026)
+- 3 segmentos de 1 min de VW Golf Mk7 (commaCarSegments, MIT; bus 0) frente a `vw_mqb.dbc`: 59
+  mensajes con CRC de 8 bits en el byte 0.
+- Primera pasada: 56/59 «identificados», pero 13 eran falsos, con «poly 0x01 + byte mágico» en
+  mensajes de estado casi fijos. Si los datos son constantes dentro de cada valor del contador,
+  cualquier polinomio deja un residuo constante.
+- Corrección: el modo por contador exige al menos 32 combinaciones (contador, datos) distintas más
+  allá de una por valor. Resultado: 38/59 identificados, todos CRC-8/AUTOSAR 0x2F (25 sin byte mágico
+  y 13 con él, el E2E de VW), y 0 errores. «Proponer DBC» marca como CRC 28 de esos bytes; los demás
+  tienen menos de 64 valores distintos en la captura.
 
 ## Patentes de CAN-D (revisión preliminar, 18-12-2026)
 No es asesoramiento legal. Resumen hecho con Google Patents y OSTI; no se han leído los PDF completos

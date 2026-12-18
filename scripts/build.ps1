@@ -1,6 +1,6 @@
 # Genera la aplicación de Windows y su instalador.
 #
-#   .\scripts\build.ps1            -> dist\ReverseCAN Studio\ReverseCAN Studio.exe  +  dist\ReverseCAN-Studio-<versión>-Setup.exe
+#   .\scripts\build.ps1            -> dist\RCAN Studio\RCAN Studio.exe  +  dist\RCAN-Studio-<versión>-Setup.exe
 #   .\scripts\build.ps1 -NoInstaller   -> solo la carpeta con el .exe (portable)
 #
 # Requisitos: el entorno .venv (scripts\setup.ps1) e Inno Setup 6 para el instalador
@@ -24,8 +24,8 @@ Remove-Item Env:QT_QPA_PLATFORM
 Write-Host "3/4  Ejecutable (PyInstaller)"
 & $py -m PyInstaller packaging\reversecan.spec --noconfirm --distpath dist --workpath build --log-level WARN
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller falló" }
-$exe = "dist\ReverseCAN Studio\ReverseCAN Studio.exe"
-$size = [math]::Round(((Get-ChildItem "dist\ReverseCAN Studio" -Recurse | Measure-Object Length -Sum).Sum / 1MB))
+$exe = "dist\RCAN Studio\RCAN Studio.exe"
+$size = [math]::Round(((Get-ChildItem "dist\RCAN Studio" -Recurse | Measure-Object Length -Sum).Sum / 1MB))
 Write-Host "     $exe  ($size MB)"
 
 if ($NoInstaller) { return }
@@ -42,6 +42,6 @@ if (-not $iscc) {
 }
 & $iscc /Q "/DAppVersion=$version" packaging\installer.iss
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup falló" }
-Get-Item "dist\ReverseCAN-Studio-$version-Setup.exe" | ForEach-Object {
+Get-Item "dist\RCAN-Studio-$version-Setup.exe" | ForEach-Object {
     Write-Host ("     {0}  ({1} MB)" -f $_.FullName, [math]::Round($_.Length / 1MB))
 }

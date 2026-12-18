@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reversecan"
-version = "0.4.0"
-description = "ReverseCAN Studio: análisis e ingeniería inversa de bus CAN"
+version = "0.4.1"
+description = "RCAN Studio: análisis e ingeniería inversa de bus CAN"
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Valentino Martínez Linares" }]

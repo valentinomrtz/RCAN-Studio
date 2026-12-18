@@ -23,6 +23,7 @@ import numpy as np
 MIN_FRAMES = 32
 MIN_HIT = 0.97
 MAX_APPENDED = 2  # bytes constantes añadidos tras los datos (data ID de AUTOSAR, byte mágico de VW)
+MIN_PER_COUNTER_EVIDENCE = 32  # combinaciones (contador, datos) distintas que exige el modo por contador
 
 # Polinomios con nombre (forma normal, sin el x⁸) — catálogo reveng.
 KNOWN = {
@@ -124,6 +125,14 @@ def identify_crc(payloads: np.ndarray, crc_byte: int, counter: np.ndarray | None
     if data.shape[1] == 0 or np.all(data == data[0]):
         return None
     n_values = np.unique(counter).size if counter is not None else 0
+    if counter is not None:
+        # Evidencia del modo «byte mágico por contador»: cada combinación (contador, datos) distinta,
+        # más allá de la primera de cada valor de contador, es una comprobación de 8 bits. Si los datos
+        # apenas cambian dentro de cada valor (mensajes de estado casi fijos), cualquier polinomio
+        # «encaja» y no se puede afirmar nada (visto con datos reales de VW: «poly 0x01»).
+        pairs = np.unique(np.column_stack([np.asarray(counter, dtype=np.int64), data.astype(np.int64)]), axis=0)
+        if pairs.shape[0] - n_values < MIN_PER_COUNTER_EVIDENCE:
+            n_values = 0  # desactiva el modo por contador
     best: CrcModel | None = None
     for reflected in (False, True):
         for poly in range(1, 256, 2):

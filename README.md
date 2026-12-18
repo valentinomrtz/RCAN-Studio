@@ -1,6 +1,6 @@
 <div align="center">
 
-# ReverseCAN Studio
+# RCAN Studio
 
 **Captura, análisis e ingeniería inversa del bus CAN.**
 
@@ -14,7 +14,7 @@ sniffer CAN genérico (PEAK, Kvaser, Vector, CANable…) y no depende de softwar
 ![Tests](https://img.shields.io/badge/tests-pytest-0A9EDC?logo=pytest&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-555555)
 
-![ReverseCAN Studio, tema claro](docs/screenshot.png)
+![RCAN Studio, tema claro](docs/screenshot.png)
 
 </div>
 
@@ -92,13 +92,13 @@ sniffer CAN genérico (PEAK, Kvaser, Vector, CANable…) y no depende de softwar
 <details>
 <summary><b>Tema oscuro</b></summary>
 
-![ReverseCAN Studio, tema oscuro](docs/screenshot-dark.png)
+![RCAN Studio, tema oscuro](docs/screenshot-dark.png)
 
 </details>
 
 ## Instalación
 
-**Windows, como aplicación:** descarga `ReverseCAN-Studio-<versión>-Setup.exe` de
+**Windows, como aplicación:** descarga `RCAN-Studio-<versión>-Setup.exe` de
 [Releases](https://github.com/valentinomrtz/ReverseCanEngineering/releases) y ejecútalo. No necesita
 Python ni permisos de administrador. Crea accesos en el menú Inicio (normal y con simulador), asocia
 los proyectos `.rcproj` y se desinstala desde *Configuración › Aplicaciones*.
@@ -107,8 +107,8 @@ los proyectos `.rcproj` y se desinstala desde *Configuración › Aplicaciones*.
 `winget install JRSoftware.InnoSetup`):
 
 ```powershell
-.\scripts\build.ps1              # dist\ReverseCAN-Studio-<versión>-Setup.exe
-.\scripts\build.ps1 -NoInstaller # solo dist\ReverseCAN Studio\ (versión portable, sin instalar)
+.\scripts\build.ps1              # dist\RCAN-Studio-<versión>-Setup.exe
+.\scripts\build.ps1 -NoInstaller # solo dist\RCAN Studio\ (versión portable, sin instalar)
 ```
 
 **Desde el código fuente.** Requisitos: **Python 3.10+**. Para hardware real, también el driver del fabricante

@@ -1,12 +1,12 @@
-; Instalador de ReverseCAN Studio (Inno Setup 6).
+; Instalador de RCAN Studio (Inno Setup 6).
 ; Lo genera scripts/build.ps1 tras compilar con PyInstaller; también se puede compilar a mano:
-;   ISCC.exe /DAppVersion=0.4.0 packaging\installer.iss
+;   ISCC.exe /DAppVersion=0.4.1 packaging\installer.iss
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
-#define AppName "ReverseCAN Studio"
-#define AppExe "ReverseCAN Studio.exe"
+#define AppName "RCAN Studio"
+#define AppExe "RCAN Studio.exe"
 #define AppPublisher "Valentino Martínez Linares"
 #define AppUrl "https://github.com/valentinomrtz/ReverseCanEngineering"
 
@@ -30,7 +30,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
-OutputBaseFilename=ReverseCAN-Studio-{#AppVersion}-Setup
+OutputBaseFilename=RCAN-Studio-{#AppVersion}-Setup
 SetupIconFile=reversecan.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
@@ -55,6 +55,13 @@ Name: "assoc"; Description: "Abrir los proyectos .rcproj con {#AppName}"; GroupD
 [Files]
 Source: "..\dist\{#AppName}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+; Restos del nombre anterior (ReverseCAN Studio, hasta la 0.4.0): mismo AppId, así que se actualiza encima.
+Type: files; Name: "{app}\ReverseCAN Studio.exe"
+Type: files; Name: "{autoprograms}\ReverseCAN Studio.lnk"
+Type: files; Name: "{autoprograms}\ReverseCAN Studio (simulador).lnk"
+Type: files; Name: "{autodesktop}\ReverseCAN Studio.lnk"
+
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{autoprograms}\{#AppName} (simulador)"; Filename: "{app}\{#AppExe}"; Parameters: "--demo"; \
@@ -62,14 +69,15 @@ Name: "{autoprograms}\{#AppName} (simulador)"; Filename: "{app}\{#AppExe}"; Para
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Registry]
+Root: HKA; Subkey: "Software\Classes\ReverseCAN.Project"; Flags: deletekey dontcreatekey
 ; Asociación de ficheros de proyecto. En HKA = HKCU (instalación por usuario) o HKLM (para todos).
-Root: HKA; Subkey: "Software\Classes\.rcproj"; ValueType: string; ValueName: ""; ValueData: "ReverseCAN.Project"; \
+Root: HKA; Subkey: "Software\Classes\.rcproj"; ValueType: string; ValueName: ""; ValueData: "RCAN.Project"; \
   Flags: uninsdeletevalue; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\ReverseCAN.Project"; ValueType: string; ValueName: ""; \
-  ValueData: "Proyecto de ReverseCAN Studio"; Flags: uninsdeletekey; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\ReverseCAN.Project\DefaultIcon"; ValueType: string; ValueName: ""; \
+Root: HKA; Subkey: "Software\Classes\RCAN.Project"; ValueType: string; ValueName: ""; \
+  ValueData: "Proyecto de RCAN Studio"; Flags: uninsdeletekey; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\RCAN.Project\DefaultIcon"; ValueType: string; ValueName: ""; \
   ValueData: """{app}\{#AppExe}"",0"; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\ReverseCAN.Project\shell\open\command"; ValueType: string; ValueName: ""; \
+Root: HKA; Subkey: "Software\Classes\RCAN.Project\shell\open\command"; ValueType: string; ValueName: ""; \
   ValueData: """{app}\{#AppExe}"" ""%1"""; Tasks: assoc
 
 [Run]

@@ -22,7 +22,7 @@ Se ejecuta desde la raíz del repositorio con el entorno de la app (`.venv`).
 
 - **Descarga:** comma2k19 se lee del zip de Hugging Face con peticiones por rangos. Solo se baja el CAN crudo de los minutos pedidos (~1 MB cada uno); 20 min ≈ 21 MB.
 - **Referencia fija:** opendbc va fijado a un commit concreto.
-- **Caché:** todo se guarda en `%LOCALAPPDATA%\ReverseCAN\bench`, o en `RCAN_BENCH_CACHE` si está definida, nunca en el repositorio.
+- **Caché:** todo se guarda en `%LOCALAPPDATA%\RCAN\bench`, o en `RCAN_BENCH_CACHE` si está definida, nunca en el repositorio.
 - **Ámbito:** solo se puntúan los IDs que define el DBC (como en CAN-D y ByCAN): 31 de 90 en el RAV4 y 27 de 46 en el Civic.
 
 ## Métricas (CAN-D, Verma et al. 2021)

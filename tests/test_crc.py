@@ -83,3 +83,17 @@ def test_proposal_and_inspector_label_crc():
     store.ingest(CanFrame(i * 0.01, 0x321, bytes(row)) for i, row in enumerate(d))
     roles = classify_bytes(store.messages[(0x321, False)])
     assert roles[7].kind == "checksum" and "J1850" in roles[7].detail
+
+
+def test_per_counter_mode_needs_varying_data():
+    """Datos reales de VW: un mensaje de estado casi fijo «encajaba» con cualquier polinomio por contador."""
+    rng = np.random.default_rng(5)
+    n = 600
+    d = np.zeros((n, 8), dtype=np.uint8)
+    d[:, 1] = np.arange(n) % 16  # contador
+    d[:, 2:] = 0x40  # el resto del mensaje no cambia nunca
+    d[n // 2 :, 3] = 0x41  # salvo un único cambio de estado
+    magic = rng.integers(0, 256, 16)
+    for row in d:
+        row[0] = crc8(bytes(row[1:]) + bytes([int(magic[row[1]])]), 0x2F, 0xFF, 0xFF)
+    assert identify_crc(d, 0, counter=d[:, 1]) is None  # 32 combinaciones: no basta para afirmar un polinomio

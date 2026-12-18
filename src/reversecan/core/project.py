@@ -81,7 +81,7 @@ class Project:
         path = Path(path)
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
-            raise ValueError("El fichero no es un proyecto de ReverseCAN Studio")
+            raise ValueError("El fichero no es un proyecto de RCAN Studio")
         version = int(data.get("version", 0))
         if version > PROJECT_VERSION:
             raise ValueError(f"Proyecto de una versión más nueva ({version}); actualiza la aplicación")

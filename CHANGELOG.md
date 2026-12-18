@@ -4,6 +4,20 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
 ## [Sin publicar]
 
+## [0.4.1] — 2026-12-18
+
+### Cambiado
+- **Nuevo nombre: RCAN Studio** (antes ReverseCAN Studio). El instalador actualiza la instalación
+  anterior en su sitio y borra los accesos directos viejos. Los ajustes y las notas se copian solos la
+  primera vez. El paquete de Python sigue llamándose `reversecan`, y los proyectos `.rcproj` no cambian.
+
+### Corregido
+- **CRC-8 con byte mágico por contador:** con mensajes casi fijos, cualquier polinomio «encajaba»
+  (visto en datos reales de VW como «poly 0x01»). Ahora se exige evidencia: al menos 32 combinaciones
+  distintas de contador y datos. Validado con 3 capturas reales de VW Golf (commaCarSegments): de 59
+  mensajes con CRC, 38 identificados como CRC-8/AUTOSAR (0x2F), con o sin byte mágico, y ninguno con
+  un polinomio erróneo. Los demás no cambian lo suficiente en un minuto para poder afirmarlo.
+
 ## [0.4.0] — 2026-12-18
 
 Esta versión se centra en **trabajar sin DBC**. La aplicación propone las señales de cada ID, deduce

@@ -1,7 +1,7 @@
 """Fuentes de datos del banco: comma2k19 + opendbc (reales) y el simulador de la app (sintético).
 
-Nada se guarda en el repositorio. La caché vive en ``%LOCALAPPDATA%\\ReverseCAN\\bench`` (o en
-``~/.cache/reversecan-bench``), o en la ruta que indique la variable ``RCAN_BENCH_CACHE``.
+Nada se guarda en el repositorio. La caché vive en ``%LOCALAPPDATA%\\RCAN\\bench`` (o en
+``~/.cache/rcan-bench``), o en la ruta que indique la variable ``RCAN_BENCH_CACHE``.
 
 comma2k19 (MIT, https://github.com/commaai/comma2k19) se lee directamente del zip publicado en
 Hugging Face con peticiones HTTP por rangos. Solo se descargan los ficheros ``raw_can`` de los
@@ -50,15 +50,15 @@ def cache_dir() -> Path:
     if env:
         base = Path(env)
     elif sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ReverseCAN" / "bench"
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "RCAN" / "bench"
     else:
-        base = Path.home() / ".cache" / "reversecan-bench"
+        base = Path.home() / ".cache" / "rcan-bench"
     base.mkdir(parents=True, exist_ok=True)
     return base
 
 
 def _get(url: str, headers: dict | None = None, timeout: float = 120) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "ReverseCAN-bench", **(headers or {})})
+    req = urllib.request.Request(url, headers={"User-Agent": "RCAN-bench", **(headers or {})})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
@@ -108,7 +108,7 @@ class _RemoteFile(io.RawIOBase):
     def __init__(self, url: str):
         self.url = url
         self.pos = 0
-        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "ReverseCAN-bench"})
+        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "RCAN-bench"})
         with urllib.request.urlopen(req, timeout=60) as r:
             self.size = int(r.headers["Content-Length"])
 

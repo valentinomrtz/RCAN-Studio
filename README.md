@@ -55,6 +55,7 @@ sniffer CAN genérico (PEAK, Kvaser, Vector, CANable…) y no depende de softwar
 | **Asignar funciones** | Como configurar un mando: eliges «Freno», pulsas *Empezar*, pisas y sueltas. La aplicación mide el reposo, detecta qué bit o byte cambia al accionar **y vuelve al soltar**, avisa con un sonido y crea la señal en el DBC con un clic. Descarta intermitentes, contadores y derivas lentas (RPM, temperatura). `Ctrl+Shift+A`. | Configuración de mandos, *learn mode* de dataloggers |
 | **Buscador de señales** | Tres búsquedas en un panel (`Ctrl+G`): **Estado A/B** ordena los bits y bytes que mejor separan dos momentos; **Por valor** busca un valor conocido (p. ej. 87 km/h) y se refina en sucesivas lecturas; **Correlación** compara cada campo con una señal ya graficada. | SavvyCAN *Range State*, Cabana |
 | **Comparar capturas** | Diferencias entre dos grabaciones: IDs que solo aparecen en una, cambios de ciclo y bytes cuyo rango de valores difiere. Informe copiable (`Ctrl+Shift+C`). | SavvyCAN *File Comparator* |
+| **Proponer DBC** | Sin DBC del coche: propone las señales de cada ID a partir del tráfico (dónde empieza y acaba cada una, orden Intel/Motorola, signo, contadores y checksums), con un indicador de fiabilidad. Un clic las pasa al DBC. Medido con datos reales en `bench/`: 73 % de señales exactas en un Toyota RAV4 y 89 % en un Honda Civic (`Ctrl+Shift+D`). | CAN-D (Verma et al., IEEE TVT 2021) |
 | **Notas por ID** | `F2` anota un ID («ABS», «puerta»). La nota aparece en la lista, en la traza y en el inspector, sin necesidad de DBC. | Wireshark *packet comments* |
 | **Marcadores de evento** | `M` deja una marca con etiqueta en la gráfica («freno», «gira izq.») y la guarda con la grabación. | Vector *Markers* |
 
@@ -207,6 +208,7 @@ no se usa ni se necesita su hardware ni su software.
 | Guía paso a paso | `Shift+F1` | Asignar funciones | `Ctrl+Shift+A` |
 | Buscador de señales | `Ctrl+G` | Comparar capturas | `Ctrl+Shift+C` |
 | Nota del ID | `F2` | Marcador de evento | `M` |
+| Proponer DBC | `Ctrl+Shift+D` | | |
 | Buscar en la traza | `Ctrl+Shift+F`, `F3` / `Shift+F3` | Guardar / abrir proyecto | `Ctrl+Shift+S` / `Ctrl+Shift+O` |
 
 **Sintaxis del filtro:** `c4, 1a0` muestra esos IDs, `-25` excluye uno y `engine` busca por nombre del DBC.
@@ -227,6 +229,7 @@ src/reversecan/
 │   ├── finder.py         Buscador: estados A/B, búsqueda por valor, correlación
 │   ├── learn.py          Modo aprendizaje (reposo → acción → soltar → asignar)
 │   ├── compare.py        Comparación de capturas
+│   ├── autodbc.py        Propuesta automática de señales (CAN-D): estadística de bits, cortes, orden, signo
 │   ├── export.py         Exportación de señales decodificadas a CSV
 │   ├── project.py        Ficheros de proyecto .rcproj y notas por ID
 │   └── simulator.py      Vehículo simulado
@@ -278,4 +281,7 @@ ruff check src      # lint
 - Vector CANalyzer / CANoe: estadísticas del bus, ventanas de traza y gráficas con cursores
 - [PEAK PCAN-View](https://www.peak-system.com/PCAN-View.242.0.html): listas de recepción y transmisión, carga del bus
 - [Wireshark](https://www.wireshark.org/docs/wsug_html_chunked/ChWorkTimeFormatsSection.html): referencias y formatos de tiempo
+- M. Verma et al., «CAN-D: A Modular Four-Step Pipeline for Comprehensively Decoding Controller Area
+  Network Data», IEEE TVT 70(10), 2021 ([texto abierto](https://www.osti.gov/biblio/1842591)): propuesta de DBC.
+  Más fuentes y el banco de pruebas en [`docs/research.md`](docs/research.md) y [`bench/`](bench/README.md).
 - Librerías: [python-can](https://github.com/hardbyte/python-can), [cantools](https://github.com/cantools/cantools), [pyqtgraph](https://www.pyqtgraph.org/), [PySide6](https://doc.qt.io/qtforpython-6/)

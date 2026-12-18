@@ -155,6 +155,34 @@ publicar una implementación hay que revisar su alcance**.
   (`CM_ SG_ 304 "…"`). El banco quita los comentarios antes de cargarlo; la app debería tolerarlo
   igual al importar DBC de opendbc.
 
+## Fase 2: Proponer DBC (hecho)
+Implementado en `src/reversecan/core/autodbc.py` y en el diálogo «Proponer DBC» (`Ctrl+Shift+D`).
+
+| Paso | Resultado en el banco (Civic, F1 f− / señales exactas) |
+|---|---|
+| READ (punto de partida) | 0,42 / 43 % |
+| CAN-D: cortes (α1 = 0,01, α2 = 0,5) + 577 combinaciones de fronteras + signo (γ = 0,2) | 0,70 / 71 % |
+| + contadores y checksums por valor (todos los candidatos) | 0,50 / 64 % ✗ |
+| + checksum: solo uno, el que cambia a menudo y está más a la derecha | **0,88 / 89 %** |
+
+- **Checksums.** Si la suma del mensaje entero es constante, *todos* los campos pasan la prueba de
+  «residuo constante». Por eso solo se acepta un checksum por mensaje: el más a la derecha que
+  cambia en ≥ 30 % de las tramas. Con esta restricción el Civic sube de 0,70 a 0,88.
+- **Probado y descartado,** medido con ablación sobre los tres conjuntos:
+  - Volver a unir los MSB constantes (regla de LibreCAN, fase 0): +1 señal en el RAV4, pero −3 en el
+    Civic y −1 en el simulador.
+  - Exigir dependencia real para unir bytes (P(F[n]|F[i]) > 2·P(F[n])): +1 en el RAV4, −1 en el Civic.
+- **Fallos que quedan en el RAV4:**
+  - Señales de crucero y luces que casi no cambian en 20 min (p_flip ≈ 0,001). Aquí el método solo
+    puede adivinar; se arregla con más variedad en la captura, no con el algoritmo.
+  - El signo de señales cuyo MSB apenas se mueve.
+  - Una señal Motorola de 7 bits unida al bit suelto de al lado.
+- **Patentes.** CAN-D tiene patentes asociadas (OSTI 2542501, 2293690). Antes de distribuir la
+  función fuera del uso personal o de investigación hay que revisar su alcance; está anotado en el
+  propio módulo.
+- **Rendimiento.** Proponer DBC para los 90 IDs del RAV4 tarda unos 2 s; acumular la estadística
+  cuesta ~32 KB por ID.
+
 ## Pendientes de leer (de acceso abierto, para fases posteriores)
 - CANHunter (NDSS 2020, 10.14722/ndss.2020.24231): comandos CAN extraídos de apps móviles.
 - CANvas (USENIX Security 2019) y CIDS (Cho y Shin, USENIX Security 2016): mapa de ECUs por temporización (fase 6).

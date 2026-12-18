@@ -52,6 +52,7 @@ from ..core.project import (
 )
 from ..core.sources import FrameSource, Recorder, SessionMetadata, SourceConfig, SourceKind, create_source
 from ..core.store import MessageStore
+from .autodbc_dialog import AutoDbcDialog
 from .compare_dialog import CompareDialog
 from .dialogs import (
     AIM_CSV_FILTER,
@@ -483,8 +484,11 @@ class MainWindow(QMainWindow):
                                triggered=self.open_learn)
         self.a_compare = QAction("Comparar capturas…", self, shortcut=QKeySequence("Ctrl+Shift+C"),
                                  triggered=self.compare_captures)
+        self.a_autodbc = QAction("Proponer DBC…", self, shortcut=QKeySequence("Ctrl+Shift+D"),
+                                 triggered=self.open_autodbc)
+        self.a_autodbc.setStatusTip("Propone las señales de cada ID a partir del tráfico capturado")
         for a in (self.a_ref, self.a_unref, self.a_ref_only, None, self.a_marker, self.a_clear_markers, None,
-                  self.a_learn, self.a_finder, self.a_compare, None, self.a_note, None, self.a_stats):
+                  self.a_learn, self.a_finder, self.a_compare, self.a_autodbc, None, self.a_note, None, self.a_stats):
             an.addSeparator() if a is None else an.addAction(a)
         v = m.addMenu("&Ver")
         v.addAction(self.a_tx)
@@ -991,6 +995,46 @@ class MainWindow(QMainWindow):
         dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dlg.show()
 
+    # ------------------------------------------------------------- proponer DBC
+    def open_autodbc(self) -> None:
+        if not self.store.messages:
+            QMessageBox.information(self, "Proponer DBC", "Primero captura tráfico (o abre una grabación).")
+            return
+
+        def lookup(key: MessageKey) -> tuple[str, int]:
+            if self.db is None:
+                return "", 0
+            return self.db.message_name(key), len(self.db.signal_names(key))
+
+        dlg = AutoDbcDialog(self.store, lookup, self)
+        dlg.addRequested.connect(lambda items, d=dlg: self._on_autodbc_add(items, d))
+        dlg.idActivated.connect(lambda arb, ext: self.focus_id((arb, ext)))
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dlg.show()
+        dlg.refresh()
+
+    def _on_autodbc_add(self, proposals: list, dlg: AutoDbcDialog) -> None:
+        from ..core.autodbc import dbc_args, signal_name
+
+        if self.db is None:
+            self._install_db(SignalDatabase())
+        added = skipped = 0
+        for p in proposals:
+            for sig in sorted(p.signals, key=lambda s: s.positions[0]):
+                try:
+                    self.db.add_signal(p.key, p.dlc, signal_name(sig), **dbc_args(sig))
+                    added += 1
+                except ValueError:  # solapa con una señal existente o el nombre ya existe
+                    skipped += 1
+        self._install_db(self.db)
+        self.msg_model.refresh()
+        dlg._fill_ids()
+        text = f"{added} señales añadidas al DBC en {len(proposals)} IDs"
+        if skipped:
+            text += f" · {skipped} omitidas porque solapan con señales que ya existían"
+        dlg.status.setText(text + ". Guarda el DBC para conservarlas.")
+        self.statusBar().showMessage(text, 8000)
+
     def _on_compare_id(self, key: MessageKey, dlg: CompareDialog) -> None:
         if self.focus_id(key):
             return
@@ -1300,7 +1344,7 @@ class MainWindow(QMainWindow):
             "correlaciona con otra señal. <b>M</b> añade un marcador de evento; <b>F2</b> anota un ID.</p>"
             "<p><b>Atajos:</b> Ctrl+K conectar · Espacio pausar · Ctrl+L limpiar · N / Shift+N referencia · "
             "Ctrl+R grabar · Ctrl+D DBC · Ctrl+S guardar DBC · Ctrl+B estadísticas · Ctrl+T transmitir · Ctrl+F filtrar · "
-            "Ctrl+G buscador · Ctrl+Shift+A asignar funciones · Ctrl+Shift+C comparar capturas · "
+            "Ctrl+G buscador · Ctrl+Shift+A asignar funciones · Ctrl+Shift+C comparar capturas · Ctrl+Shift+D proponer DBC · "
             "Ctrl+Shift+S/O proyecto</p>",
         )
 

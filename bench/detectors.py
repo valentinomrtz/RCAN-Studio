@@ -80,8 +80,20 @@ def detect_read(bits: np.ndarray) -> list[SignalLayout]:
     return out
 
 
+def detect_cand(bits: np.ndarray) -> list[SignalLayout]:
+    """CAN-D sin aprendizaje (heurística de cortes + orden de bytes óptimo + signo)."""
+    from reversecan.core.autodbc import BitStatistics, propose
+
+    payload = np.packbits(bits, axis=1)
+    stats = BitStatistics(bits.shape[1])
+    stats.update(payload)
+    return [SignalLayout(f"s{s.positions[0]}", s.positions, s.little_endian, s.signed)
+            for s in propose(stats, payload[-4000:])]
+
+
 DETECTORS: dict[str, Detector] = {
     "constant": detect_constant,
     "bytes": detect_bytes,
     "read": detect_read,
+    "cand": detect_cand,
 }

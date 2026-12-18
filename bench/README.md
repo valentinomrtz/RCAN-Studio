@@ -39,6 +39,7 @@ Se ejecuta desde la raíz del repositorio con el entorno de la app (`.venv`).
 | `constant` | Corta solo en los bits constantes, Motorola sin signo (la «Baseline» de CAN-D) |
 | `bytes` | Cada byte que cambia es una señal; es lo que hoy permite la app de forma directa |
 | `read` | READ (Marchetti y Stabili 2019): corte donde baja ⌈log10(tasa de cambio)⌉ |
+| `cand` | El de la app (`core/autodbc.py`): CAN-D sin aprendizaje, más contadores y checksums por valor |
 
 Para añadir uno, se registra una función `bits -> list[SignalLayout]` en `DETECTORS`
 (`bench/detectors.py`).
@@ -54,7 +55,18 @@ Para añadir uno, se registra una función `bits -> list[SignalLayout]` en `DETE
 | Civic | bytes | 0,670 | 0,375 | 39 | 25/110 (23 %) | 0,086 |
 | Civic | read | 0,818 | 0,419 | 39 | 47/110 (43 %) | 0,068 |
 
-Lectura:
+Con el detector de la app (`cand`), mismos datos:
+
+| Conjunto | F1 f+ | F1 f− | Prec. f− | Cob. f− | Señales exactas | Error de señal |
+|---|---:|---:|---:|---:|---:|---:|
+| Simulador | 0,980 | 0,952 | 0,909 | 1,000 | 23/23 (100 %) | 0,000 |
+| RAV4 | 0,883 | 0,632 | 0,545 | 0,750 | 44/60 (73 %) | 0,026 |
+| Civic | 0,955 | 0,884 | 0,808 | 0,974 | 98/110 (89 %) | 0,016 |
+
+Converge pronto: en el Civic ya da F1 f− 0,86 con 100 tramas por ID; en el RAV4 oscila entre 0,58 y
+0,73 sin una tendencia clara, por los pocos cortes (16).
+
+Lectura de los métodos base:
 - Ningún método base pasa de ~0,42 de F1 en f−. CAN-D publica F1 ≈ 0,90 con su heurística, así que hay mucho margen para la fase 2.
 - READ es el mejor en f+ en los dos coches, pero en el RAV4 queda por detrás de «bytes» en f− y en señales exactas: muchas señales de Toyota ocupan bytes completos.
 - Más tramas no siempre ayudan a estos métodos: con más datos cambian más bits y aparecen cortes que una regla de un solo umbral no separa. Precisamente esto es lo que aborda CAN-D con probabilidades condicionadas.

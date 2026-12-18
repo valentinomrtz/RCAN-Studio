@@ -78,6 +78,14 @@ def _signal_error(bits: np.ndarray, truth: SignalLayout, pred: SignalLayout | No
     return float(min(1.0, np.mean(np.abs(gt - (a * x + b))) / span))
 
 
+def _same_values(bits: np.ndarray, truth: SignalLayout, pred: SignalLayout) -> bool:
+    """El signo solo cuenta si cambia los valores: un MSB que nunca vale 1 se lee igual con o sin él."""
+    if pred.signed == truth.signed or truth.length < 2:
+        return True
+    flipped = SignalLayout(truth.name, truth.positions, truth.little_endian, pred.signed)
+    return bool(np.array_equal(decode(bits, truth), decode(bits, flipped)))
+
+
 def score_message(bits: np.ndarray, truth: MessageTruth, predicted: list[SignalLayout]) -> MessageScore:
     width = bits.shape[1]
     const = constant_positions(bits)
@@ -107,7 +115,7 @@ def score_message(bits: np.ndarray, truth: MessageTruth, predicted: list[SignalL
         pred = owner.get(lay.lsb) or owner.get(observable[-1])
         if pred is not None:
             pred_obs = {p for p in pred.positions if not const[p]}
-            if pred_obs == set(observable) and (len(observable) < 2 or pred.signed == lay.signed):
+            if pred_obs == set(observable) and _same_values(bits, lay, pred):
                 s.signals_exact += 1
         s.errors.append(_signal_error(bits, lay, pred))
     return s

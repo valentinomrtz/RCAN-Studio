@@ -2,6 +2,39 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
+## [Sin publicar]
+
+### Añadido
+
+#### Proponer DBC: `Ctrl+Shift+D` (Análisis › Proponer DBC…)
+Para cuando no hay DBC del coche. A partir del tráfico capturado, propone para cada ID:
+- **Dónde empieza y acaba cada señal y su orden de bytes** (Intel o Motorola). Se usa la heurística
+  de CAN-D (Verma et al., IEEE TVT 2021): probabilidades condicionadas entre bits vecinos y la mejor
+  de las 577 combinaciones de fronteras entre bytes.
+- **Signo** (con o sin), con la heurística de CAN-D sobre los dos bits más significativos.
+- **Contadores y checksums**, reconocidos por su valor y no solo por su estadística: un campo que
+  avanza +1 en cada trama, o uno cuya suma o XOR con el resto del mensaje es constante (Toyota,
+  Honda…).
+- **Fiabilidad** según las tramas vistas: «pocos datos», «media» o «alta». Los IDs con pocos datos
+  no se marcan por defecto.
+
+Las señales marcadas se añaden al DBC (`SIG_<byte>_<bit>`, `COUNTER_…`, `CHECKSUM_…`) y se decodifican
+al momento; las que solapan con señales existentes se omiten. Por defecto solo se listan los IDs sin
+señales en el DBC.
+
+La estadística se acumula durante **toda la captura** (por lotes de 256 tramas, ~32 KB por ID), no
+solo sobre el historial que se grafica: el método necesita miles de tramas por ID.
+
+#### Banco de pruebas (`bench/`) y notas de investigación (`docs/research.md`)
+- Mide los detectores de señales con datos reales (comma2k19: Toyota RAV4 y Honda Civic) contra los
+  DBC de opendbc. Descarga solo lo necesario (~1 MB por minuto de conducción).
+- Resultados, 20 min por coche:
+
+  | | F1 cortes no obvios | Señales exactas | Error de señal |
+  |---|---:|---:|---:|
+  | RAV4: mejor método simple → **Proponer DBC** | 0,46 → **0,63** | 45 % → **73 %** | 0,050 → **0,026** |
+  | Civic: mejor método simple → **Proponer DBC** | 0,42 → **0,88** | 43 % → **89 %** | 0,068 → **0,016** |
+
 ## [0.3.0] — 2026-12-17
 
 Esta versión se centra en que **encontrar una señal cueste minutos, no horas**. Antes, el flujo era

@@ -10,6 +10,7 @@ from collections import deque
 from collections.abc import Iterable
 
 from .autodbc import BitStatistics
+from .ecu_map import PeriodAccumulator
 from .frame import CanFrame, MessageKey, estimate_frame_bits
 
 MAX_BYTES = 64  # CAN FD
@@ -26,6 +27,7 @@ class MessageStats:
         "bit_flips",
         "_bitstats",
         "_pending",
+        "timing",
         "byte_change_count",
         "byte_change_dir",
         "byte_change_ts",
@@ -69,6 +71,7 @@ class MessageStats:
         self.jitter_ema = 0.0
         self._bitstats: BitStatistics | None = None  # estadística de toda la captura (no solo del historial)
         self._pending: list[bytes] = []
+        self.timing = PeriodAccumulator()  # periodo exacto (deriva del reloj de la ECU) para el mapa de ECUs
 
     @property
     def key(self) -> MessageKey:
@@ -122,6 +125,7 @@ class MessageStats:
         self.last_ts = frame.timestamp
         self.data = new
         self.history.append((frame.timestamp, new))
+        self.timing.update(frame.timestamp)
         if new:
             if self._pending and len(self._pending[0]) != len(new):
                 self._flush_bits()

@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..core.aim_formats import write_aim_csv
 from ..core.dbc import SignalDatabase
+from ..core.did_formula import DidNotes
 from ..core.export import export_signals_csv
 from ..core.frame import CanFrame, MessageKey, format_data, format_id, parse_trace_query
 from ..core.j1939 import name_for as j1939_name
@@ -65,6 +66,7 @@ from .dialogs import (
     RecordDialog,
     TransmitPanel,
 )
+from .ecu_dialog import EcuDialog
 from .finder_panel import FinderPanel
 from .inspector import Inspector
 from .learn_dialog import LearnDialog
@@ -118,6 +120,7 @@ class MainWindow(QMainWindow):
         self._project_path = ""
         self.markers: list[tuple[float, str]] = []
         self.learn_dialog: LearnDialog | None = None
+        self.did_notes = DidNotes()  # valores anotados de DID UDS (fase 5), se guardan en el proyecto
         self._recordings: list[str] = []
         self.db: SignalDatabase | None = None
         self.paused = False
@@ -500,7 +503,9 @@ class MainWindow(QMainWindow):
         self.a_diag = QAction("Diagnóstico (ISO-TP · UDS · OBD-II)…", self, shortcut=QKeySequence("Ctrl+Shift+U"),
                               triggered=self.open_diag)
         self.a_diag.setStatusTip("Traduce el diagnóstico (lector OBD-II, herramienta de taller) presente en la captura")
-        for a in (self.a_vehicle, self.a_diag, None, self.a_ref, self.a_unref, self.a_ref_only, None, self.a_marker,
+        self.a_ecus = QAction("Mapa de ECUs…", self, shortcut=QKeySequence("Ctrl+Shift+E"), triggered=self.open_ecus)
+        self.a_ecus.setStatusTip("Agrupa los IDs por la ECU que los envía (deriva del reloj de cada unidad)")
+        for a in (self.a_vehicle, self.a_diag, self.a_ecus, None, self.a_ref, self.a_unref, self.a_ref_only, None, self.a_marker,
                   self.a_clear_markers, None,
                   self.a_learn, self.a_finder, self.a_compare, self.a_autodbc, self.a_reference, None, self.a_note, None, self.a_stats):
             an.addSeparator() if a is None else an.addAction(a)
@@ -632,6 +637,7 @@ class MainWindow(QMainWindow):
             plotted=plotted,
             source=source,
             recordings=list(dict.fromkeys(self._recordings)),
+            did_values=self.did_notes.to_json(),
         )
 
     def save_project(self) -> None:
@@ -685,6 +691,11 @@ class MainWindow(QMainWindow):
             else:
                 self.plot.set_signal(sid[1], sid[2], True)
         self._recordings = list(project.recordings)
+        self.did_notes.clear()
+        loaded = DidNotes.from_json(project.did_values)
+        self.did_notes.samples.update(loaded.samples)
+        self.did_notes.names.update(loaded.names)
+        self.did_notes.units.update(loaded.units)
         self._project_path = path
         self._remember_recent(path)
         self._apply_db_columns()
@@ -1054,14 +1065,31 @@ class MainWindow(QMainWindow):
         from ..core.diag import analyze, frames_from_store
 
         series = dict(self._plot_series_data())
-        series.update(analyze(frames_from_store(self.store)).series)
+        series.update(analyze(frames_from_store(self.store), self.did_notes).series)
         return series
+
+    def open_ecus(self) -> None:
+        if not self.store.messages:
+            QMessageBox.information(self, "Mapa de ECUs", "Primero captura tráfico (o abre una grabación).")
+            return
+        dlg = EcuDialog(self.store, self.msg_model.name_of, self)
+        dlg.notesRequested.connect(self._on_ecu_notes)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dlg.show()
+
+    def _on_ecu_notes(self, labels: dict) -> None:
+        import re
+
+        for key, label in labels.items():
+            old = re.sub(r"(^|, )ECU \d+(?=, |$)", "", self.notes.get(key, "")).strip(", ")
+            self.set_note(key, f"{label}, {old}" if old else label)
+        self.statusBar().showMessage(f"Grupo de ECU anotado en {len(labels)} IDs", 6000)
 
     def open_diag(self) -> None:
         if not self.store.messages:
             QMessageBox.information(self, "Diagnóstico", "Primero captura tráfico (o abre una grabación).")
             return
-        dlg = DiagDialog(self.store, self)
+        dlg = DiagDialog(self.store, self.did_notes, self)
         dlg.referenceRequested.connect(self.open_reference)
         dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dlg.show()
@@ -1418,7 +1446,7 @@ class MainWindow(QMainWindow):
             "correlaciona con otra señal. <b>M</b> añade un marcador de evento; <b>F2</b> anota un ID.</p>"
             "<p><b>Atajos:</b> Ctrl+K conectar · Espacio pausar · Ctrl+L limpiar · N / Shift+N referencia · "
             "Ctrl+R grabar · Ctrl+D DBC · Ctrl+S guardar DBC · Ctrl+B estadísticas · Ctrl+T transmitir · Ctrl+F filtrar · "
-            "Ctrl+G buscador · Ctrl+Shift+A asignar funciones · Ctrl+Shift+C comparar capturas · Ctrl+Shift+D proponer DBC · Ctrl+Shift+R identificar con referencia · Ctrl+Shift+V reconocer vehículo · Ctrl+Shift+U diagnóstico · "
+            "Ctrl+G buscador · Ctrl+Shift+A asignar funciones · Ctrl+Shift+C comparar capturas · Ctrl+Shift+D proponer DBC · Ctrl+Shift+R identificar con referencia · Ctrl+Shift+V reconocer vehículo · Ctrl+Shift+U diagnóstico · Ctrl+Shift+E mapa de ECUs · "
             "Ctrl+Shift+S/O proyecto</p>",
         )
 

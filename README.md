@@ -56,6 +56,8 @@ sniffer CAN genérico (PEAK, Kvaser, Vector, CANable…) y no depende de softwar
 | **Buscador de señales** | Tres búsquedas en un panel (`Ctrl+G`): **Estado A/B** ordena los bits y bytes que mejor separan dos momentos; **Por valor** busca un valor conocido (p. ej. 87 km/h) y se refina en sucesivas lecturas; **Correlación** compara cada campo con una señal ya graficada. | SavvyCAN *Range State*, Cabana |
 | **Comparar capturas** | Diferencias entre dos grabaciones: IDs que solo aparecen en una, cambios de ciclo y bytes cuyo rango de valores difiere. Informe copiable (`Ctrl+Shift+C`). | SavvyCAN *File Comparator* |
 | **Diagnóstico** | Si grabas con un lector OBD-II o una herramienta de taller conectada, reensambla ISO-TP y traduce UDS (servicios, DID, sesiones, respuestas negativas) y OBD-II (PID con sus fórmulas, DTC, VIN y fabricante). Solo escucha. Las magnitudes OBD-II pasan a ser referencias para «Identificar con referencia» (`Ctrl+Shift+U`). | ISO 15765-2, ISO 14229, SAE J1979, DP-Reverser |
+| **Fórmula de DID** | En el diálogo de diagnóstico, anotas lo que mostraba la herramienta de taller para un DID del fabricante (UDS 0x22) y, con 3 valores distintos, la app deduce la fórmula (`0.1·(256·A + B) − 40`). Desde ahí el DID se traduce solo, sirve de referencia física y se guarda en el proyecto. | DP-Reverser (versión ligera) |
+| **Mapa de ECUs** | Agrupa los IDs periódicos por la ECU que los envía, por la deriva del oscilador de cada unidad (ppm). En el Civic de comma2k19 separa ABS (VSA), dirección (EPS), motor… sin DBC. Anota «ECU n» en las notas (`Ctrl+Shift+E`). | CIDS, CANvas |
 | **Reconocer vehículo** | Compara la captura con los 86 DBC de opendbc que trae la aplicación (Toyota, Honda, Hyundai, VW, Ford, GM, Tesla…): qué IDs define cada uno, si sus señales explican los bits que cambian y si sus contadores avanzan. Dice la marca y el DBC más probable, con sus alternativas cercanas, y lo carga con un clic. Reconoce el RAV4 y el Civic de comma2k19 con 10 s de tráfico (`Ctrl+Shift+V`). | Fingerprinting de openpilot |
 | **Proponer DBC** | Sin DBC del coche: propone las señales de cada ID a partir del tráfico (dónde empieza y acaba cada una, orden Intel/Motorola, signo, contadores y checksums), con un indicador de fiabilidad. Un clic las pasa al DBC. Medido con datos reales en `bench/`: 73 % de señales exactas en un Toyota RAV4 y 89 % en un Honda Civic (`Ctrl+Shift+D`). | CAN-D (Verma et al., IEEE TVT 2021) |
 | **Identificar con referencia** | ¿Cuál es la velocidad? Cargas un CSV con una magnitud medida por otro medio (GPS del móvil, lector OBD-II, otro registrador) o eliges una curva, y la aplicación ordena las señales del bus por parecido, estima el desfase entre relojes y calcula factor y offset (redondeados a valores típicos de DBC: 0,01, 1/256…). Un clic crea la señal ya escalada (`Ctrl+Shift+R`). | LibreCAN, CAN-D (paso 4) |
@@ -213,6 +215,7 @@ no se usa ni se necesita su hardware ni su software.
 | Nota del ID | `F2` | Marcador de evento | `M` |
 | Proponer DBC | `Ctrl+Shift+D` | Identificar con referencia | `Ctrl+Shift+R` |
 | Reconocer vehículo | `Ctrl+Shift+V` | Diagnóstico | `Ctrl+Shift+U` |
+| Mapa de ECUs | `Ctrl+Shift+E` | | |
 | Buscar en la traza | `Ctrl+Shift+F`, `F3` / `Shift+F3` | Guardar / abrir proyecto | `Ctrl+Shift+S` / `Ctrl+Shift+O` |
 
 **Sintaxis del filtro:** `c4, 1a0` muestra esos IDs, `-25` excluye uno y `engine` busca por nombre del DBC.
@@ -239,6 +242,8 @@ src/reversecan/
 │   ├── crc.py            Identificación de CRC-8 (cualquier polinomio, init, xorout y byte mágico)
 │   ├── diag.py           ISO-TP, UDS y OBD-II pasivos (VIN, DTC, PID como series)
 │   ├── j1939.py          Prioridad, PGN y direcciones de los IDs J1939
+│   ├── did_formula.py    Fórmula de DID UDS a partir de valores anotados
+│   ├── ecu_map.py        Mapa de ECUs por la deriva del reloj (periodo exacto por ID, agrupación)
 │   ├── export.py         Exportación de señales decodificadas a CSV
 │   ├── project.py        Ficheros de proyecto .rcproj y notas por ID
 │   └── simulator.py      Vehículo simulado

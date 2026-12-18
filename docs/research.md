@@ -219,6 +219,28 @@ Implementado en `src/reversecan/core/autodbc.py` y en el diálogo «Proponer DBC
 - **Pendiente (fase 5):** DID de fabricante (UDS 0x22) con su fórmula a partir de valores que anote el
   usuario. Las series «UDS · DID 0x… (bruto)» ya se extraen.
 
+## Fase 5: fórmula de DID (hecho)
+`core/did_formula.py`. En lugar de OCR y programación genética (DP-Reverser), el usuario anota 3
+valores y se prueban interpretaciones en orden de complejidad; gana la primera que reproduce los
+valores hasta el redondeo de la pantalla. Detalle: «A + B/256» es (256·A + B)/256, así que la forma
+de 16 bits gana, como debe.
+
+## Fase 6: mapa de ECUs (hecho)
+`core/ecu_map.py` y `bench/ecu_map.py`.
+- comma2k19 registra por lotes (~4 ms de ruido), muy lejos de los µs de CIDS. Aun así la pendiente de
+  `t_k = a + P·k` sobre ~10⁴ tramas da el periodo con un error típico de 0,04–1 ppm. Basta para
+  separar ECUs que difieren en decenas o cientos de ppm.
+- Con el **enlace simple**, el RAV4 salía en un único grupo: IDs lentos e imprecisos hacían de
+  puente, y con denominadores hasta 12 un cociente grande (1000 ms / 12 ms) encaja con alguna
+  fracción por azar. Con **enlace completo**, q ≤ 4 y 3 ppm de tolerancia (barrido en el banco), el
+  Civic queda en P = 0,84 y R = 0,63.
+- **Límite de la referencia:** opendbc etiqueta como «PCM» IDs con tres relojes distintos (+22,5,
+  +26 y +177 ppm), probablemente unidades distintas. En el RAV4 casi todo figura como CGW (el
+  gateway), así que sus etiquetas no sirven para medir.
+- **Dispersión dentro de una ECU:** en el VSA del Civic, los IDs de 20 ms coinciden a 0,3 ppm, pero
+  los de 40 y 100 ms se desvían ~6 ppm. Parece que algunas tareas no son múltiplos exactos del
+  periodo base. Por eso la tolerancia no baja de 3 ppm.
+
 ## Pendientes de leer (de acceso abierto, para fases posteriores)
 - CANHunter (NDSS 2020, 10.14722/ndss.2020.24231): comandos CAN extraídos de apps móviles.
 - CANvas (USENIX Security 2019) y CIDS (Cho y Shin, USENIX Security 2016): mapa de ECUs por temporización (fase 6).

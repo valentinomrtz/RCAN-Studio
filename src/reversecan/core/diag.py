@@ -113,6 +113,8 @@ class DiagMessage:
     response: bool
     service: str
     detail: str
+    did: int | None = None  # respuesta 0x62: DID leído…
+    value: bytes = b""  # … y sus bytes de datos
 
     @property
     def id_text(self) -> str:
@@ -295,8 +297,12 @@ def _obd_detail(mode: int, rest: bytes, response: bool, report: DiagReport | Non
     return rest.hex(" ").upper()
 
 
-def analyze(frames: Iterable[CanFrame]) -> DiagReport:
-    """Reensambla y traduce el diagnóstico de una secuencia de tramas en orden temporal."""
+def analyze(frames: Iterable[CanFrame], did_notes=None) -> DiagReport:
+    """Reensambla y traduce el diagnóstico de una secuencia de tramas en orden temporal.
+
+    ``did_notes`` (:class:`~reversecan.core.did_formula.DidNotes`): los DID con fórmula se añaden a
+    ``series`` ya en unidades físicas.
+    """
     report = DiagReport()
     asm = IsoTpAssembler()
     for frame in frames:
@@ -313,7 +319,21 @@ def analyze(frames: Iterable[CanFrame]) -> DiagReport:
         if not known:
             continue
         response, service, detail = translate(payload, report, t)
-        report.messages.append(DiagMessage(t, key, payload, response, service, detail))
+        did, value = None, b""
+        if sid == 0x62 and len(payload) >= 4:
+            did, value = _u16(payload[1], payload[2]), payload[3:]
+            formula = did_notes.formula(key, did) if did_notes is not None else None
+            if formula is not None:
+                try:
+                    physical = formula.apply(value)
+                except ValueError:
+                    physical = None
+                if physical is not None:
+                    ts, ys = report.series.setdefault(did_notes.label(key, did), ([], []))
+                    ts.append(t)
+                    ys.append(physical)
+                    detail += f" → {physical:g} {did_notes.units.get((key, did), '')}".rstrip()
+        report.messages.append(DiagMessage(t, key, payload, response, service, detail, did, value))
     return report
 
 

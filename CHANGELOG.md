@@ -25,6 +25,31 @@ señales en el DBC.
 La estadística se acumula durante **toda la captura** (por lotes de 256 tramas, ~32 KB por ID), no
 solo sobre el historial que se grafica: el método necesita miles de tramas por ID.
 
+#### Mapa de ECUs: `Ctrl+Shift+E` (Análisis › Mapa de ECUs…)
+Agrupa los IDs por la ECU que los envía, sin DBC, por la **deriva del reloj** de cada unidad (CIDS,
+CANvas).
+- **Cómo funciona:** el almacén ajusta el periodo exacto de cada ID durante toda la captura, con una
+  regresión acumulada O(1) que se trocea en las pausas. Dos IDs son de la misma ECU si sus periodos
+  guardan una proporción sencilla (1:1, 2:1, 5:3…) hasta unas pocas ppm. Se agrupan con enlace
+  completo para evitar los «puentes» entre ECUs.
+- **Precisión:** funciona con marcas de tiempo ruidosas, porque el ruido se promedia sobre miles de
+  tramas. En comma2k19, que registra por lotes con unos 4 ms de ruido, las derivas salen con
+  décimas de ppm.
+- **Resultado en el Civic** (`python -m bench.ecu_map`, 14 min): todos los IDs del ABS (VSA,
+  +2070 ppm) juntos, la dirección (EPS) aparte, y el motor (PCM) en grupos propios. Frente a los
+  emisores del DBC: precisión 0,84 por parejas y cobertura 0,63, limitada porque opendbc llama
+  «PCM» a IDs con tres relojes distintos.
+- «Anotar ECU n en las notas» marca cada ID con su grupo.
+
+#### Fórmula de DID del fabricante (en Diagnóstico)
+- Si se selecciona una respuesta «Leer dato (DID)», «Anotar valor…» recoge lo que mostraba la
+  herramienta de taller, con nombre y unidad.
+- Con 3 valores distintos, la aplicación prueba las interpretaciones habituales de los bytes, de la
+  más simple a la más compleja (un byte, 16 bits BE/LE con y sin signo, 24/32 bits, combinación
+  lineal), y se queda con la primera que reproduce los valores hasta el redondeo de la pantalla.
+- Desde ese momento el DID se traduce en cada respuesta («→ 87.1 °C»), aparece como referencia
+  física en «Identificar con referencia» y se guarda en el proyecto.
+
 #### Diagnóstico: `Ctrl+Shift+U` (Análisis › Diagnóstico…)
 Si la captura incluye un lector OBD-II o una herramienta de taller, la aplicación lo traduce. No
 transmite nada.

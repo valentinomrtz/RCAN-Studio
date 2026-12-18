@@ -4,6 +4,14 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
 ## [Sin publicar]
 
+## [0.4.0] — 2026-12-18
+
+Esta versión se centra en **trabajar sin DBC**. La aplicación propone las señales de cada ID, deduce
+su significado y su escala a partir de una referencia (GPS, OBD-II, un registro externo), reconoce el
+coche contra el catálogo de opendbc, traduce el diagnóstico (UDS, OBD-II, J1939) y agrupa los IDs por
+la ECU que los envía. Cada método se basa en publicaciones académicas (ver `docs/research.md`) y se ha
+medido con datos reales de conducción (comma2k19) en un banco reproducible (`bench/`).
+
 ### Añadido
 
 #### Proponer DBC: `Ctrl+Shift+D` (Análisis › Proponer DBC…)

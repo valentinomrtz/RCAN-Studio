@@ -1,6 +1,6 @@
 ; Instalador de ReverseCAN Studio (Inno Setup 6).
 ; Lo genera scripts/build.ps1 tras compilar con PyInstaller; también se puede compilar a mano:
-;   ISCC.exe /DAppVersion=0.3.0 packaging\installer.iss
+;   ISCC.exe /DAppVersion=0.4.0 packaging\installer.iss
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"

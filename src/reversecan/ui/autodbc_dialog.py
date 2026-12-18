@@ -206,7 +206,7 @@ class AutoDbcDialog(QDialog):
         self.signals.setRowCount(len(p.signals))
         for row, s in enumerate(sorted(p.signals, key=lambda s: s.positions[0])):
             bits = bit_label(s.positions[0]) if s.length == 1 else f"{bit_label(s.positions[0])} → {bit_label(s.positions[-1])}"
-            cells = [signal_name(s), KIND_LABEL[s.kind], bits, str(s.length),
+            cells = [signal_name(s), KIND_LABEL[s.kind] + (f" · {s.note}" if s.note else ""), bits, str(s.length),
                      "—" if s.length == 1 else ("Intel" if s.little_endian else "Motorola"),
                      "con signo" if s.signed else "sin signo"]
             for col, text in enumerate(cells):

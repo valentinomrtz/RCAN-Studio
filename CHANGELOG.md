@@ -25,6 +25,33 @@ señales en el DBC.
 La estadística se acumula durante **toda la captura** (por lotes de 256 tramas, ~32 KB por ID), no
 solo sobre el historial que se grafica: el método necesita miles de tramas por ID.
 
+#### Diagnóstico: `Ctrl+Shift+U` (Análisis › Diagnóstico…)
+Si la captura incluye un lector OBD-II o una herramienta de taller, la aplicación lo traduce. No
+transmite nada.
+- **ISO-TP:** reensambla tramas simples, primera y consecutivas (11 bits 0x600–0x7FF y 29 bits
+  0x18DA/0x18DB). Un mensaje con una trama perdida se descarta en lugar de mostrarse corrupto.
+- **UDS:** servicios con nombre, sesiones, acceso de seguridad, DID (con los estándar 0xF18x/0xF19x
+  y el VIN 0xF190), DTC y respuestas negativas explicadas («clave no válida»…).
+- **OBD-II:** 30 PID con su fórmula (velocidad, RPM, temperaturas, pedal, combustible…), DTC (modos 03,
+  07, 0A) y VIN (modo 09), con el fabricante deducido del WMI.
+- **El lector OBD-II como referencia:** cada PID con valores se convierte en una serie temporal que
+  aparece sola en «Identificar con referencia». Basta grabar con un lector barato conectado para
+  encontrar la velocidad o las RPM del CAN propio del coche, con su factor. Probado de principio a
+  fin: encuentra la velocidad del simulador con factor 0,01 y offset 0, que es justo lo del DBC.
+
+#### CRC-8 en «Proponer DBC» y en el inspector
+- Reconoce checksums **CRC-8 de cualquier polinomio** sin conocer init ni xorout. Funciona aunque el
+  CRC incluya bytes constantes (un «data ID» de AUTOSAR) o un **byte mágico distinto por valor del
+  contador** (Volkswagen MQB, AUTOSAR E2E). Pone nombre a los polinomios conocidos (SAE-J1850,
+  AUTOSAR 8H2F…).
+- Se aprovecha que el CRC es afín: basta comprobar que `CRC ⊕ CRC_init0(datos)` es constante. Cuesta
+  ~0,1 s por byte, y en el inspector solo se repite cuando el ID ha duplicado sus tramas.
+- Sin falsos positivos en los 136 IDs reales del banco (RAV4 y Civic).
+
+#### J1939
+- Los IDs extendidos con un PGN J1939 conocido muestran su nombre aunque no haya DBC (por ejemplo,
+  «J1939 CCVS · PGN 65265 · SA 0x00»).
+
 #### Reconocer vehículo: `Ctrl+Shift+V` (Análisis › Reconocer vehículo…)
 Si el coche está en opendbc, ya no hace falta ingeniería inversa: se carga su DBC.
 - La aplicación trae **86 DBC de opendbc** (MIT, 0,9 MB comprimidos, sin conexión), montados igual que

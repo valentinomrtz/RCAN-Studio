@@ -206,7 +206,18 @@ Implementado en `src/reversecan/core/autodbc.py` y en el diálogo «Proponer DBC
   en orden, en vez de aparentar una precisión que no tiene.
 - **Contadores.** Honda los define en casi todos los mensajes (25/25 correctos en el Civic); Toyota no
   los marca en sus DBC. Útiles para descartar, no imprescindibles.
-- **Pendiente (4b):** ISO-TP, UDS pasivo, J1939 y CRC-8 J1850/AUTOSAR.
+
+## Fase 4b: CRC, diagnóstico y J1939 (hecho)
+- **CRC-8.** La afinidad del CRC sobre GF(2) permite probar los 128 polinomios × 2 reflexiones sin
+  conocer init ni xorout. Hay dos sutilezas, ambas cubiertas por tests:
+  - No se pueden quitar los bytes constantes: su posición importa.
+  - Un byte constante añadido al final (data ID, byte mágico) multiplica el CRC previo por la matriz
+    de un paso, así que se prueban de 0 a 2 bytes añadidos.
+- **Diagnóstico pasivo (versión ligera de DP-Reverser).** El lector OBD-II se convierte en la
+  referencia de la fase 3a. Así la fase 3b (cadena causal sin referencias) pierde aún más interés:
+  un lector de 10 € da referencias exactas de velocidad, RPM, pedal o temperaturas.
+- **Pendiente (fase 5):** DID de fabricante (UDS 0x22) con su fórmula a partir de valores que anote el
+  usuario. Las series «UDS · DID 0x… (bruto)» ya se extraen.
 
 ## Pendientes de leer (de acceso abierto, para fases posteriores)
 - CANHunter (NDSS 2020, 10.14722/ndss.2020.24231): comandos CAN extraídos de apps móviles.

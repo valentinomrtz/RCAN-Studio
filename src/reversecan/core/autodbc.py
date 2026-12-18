@@ -159,6 +159,7 @@ class ProposedSignal:
     little_endian: bool
     signed: bool = False
     kind: str = "signal"  # "signal", "counter" o "checksum"
+    note: str = ""  # p. ej. el algoritmo del checksum
 
     @property
     def length(self) -> int:
@@ -182,7 +183,7 @@ def _slice(stats: BitStatistics, lo: int, hi: int) -> BitStatistics:
 
 
 def _shift(s: ProposedSignal, offset: int) -> ProposedSignal:
-    return ProposedSignal(tuple(p + offset for p in s.positions), s.little_endian, s.signed, s.kind)
+    return ProposedSignal(tuple(p + offset for p in s.positions), s.little_endian, s.signed, s.kind, s.note)
 
 
 def tokenize(stats: BitStatistics) -> list[ProposedSignal]:
@@ -295,7 +296,7 @@ def assign_signedness(signals: list[ProposedSignal], bits: np.ndarray) -> list[P
     for s in signals:
         if s.length > 2 and bits.shape[0] >= 2:
             msb2 = bits[:, [s.positions[0], s.positions[1]]]
-            s = ProposedSignal(s.positions, s.little_endian, is_signed(msb2), s.kind)
+            s = ProposedSignal(s.positions, s.little_endian, is_signed(msb2), s.kind, s.note)
         out.append(s)
     return out
 
@@ -405,7 +406,7 @@ def find_counters(payloads: np.ndarray, exclude: set[int] = frozenset()) -> list
 
 
 def _split_out(signals: list[ProposedSignal], field: tuple[int, ...], kind: str,
-               const: np.ndarray) -> list[ProposedSignal]:
+               const: np.ndarray, note: str = "") -> list[ProposedSignal]:
     """Saca ``field`` de las señales que lo contienen y lo añade como señal propia."""
     taken = set(field)
     out: list[ProposedSignal] = []
@@ -421,8 +422,31 @@ def _split_out(signals: list[ProposedSignal], field: tuple[int, ...], kind: str,
                 piece = []
             else:
                 piece.append(p)
-    out.append(ProposedSignal(field, False, False, kind))
+    out.append(ProposedSignal(field, False, False, kind, note))
     return out
+
+
+def find_crc(payloads: np.ndarray, counters: list[tuple[int, ...]], exclude: set[int]) -> tuple[tuple[int, ...], str] | None:
+    """Byte con un CRC-8 (ver :mod:`crc`): primero el último, luego el primero y después el resto."""
+    from .crc import identify_crc
+
+    d = np.ascontiguousarray(payloads, dtype=np.uint8)
+    if d.shape[0] < 64:
+        return None
+    counter = None
+    if counters:  # el contador sirve para el modo «byte mágico por contador»
+        c = counters[0]
+        counter = (np.unpackbits(d, axis=1)[:, list(c)].astype(np.int64)
+                   @ (1 << np.arange(len(c) - 1, -1, -1, dtype=np.int64)))
+    n = d.shape[1]
+    for k in sorted(range(n), key=lambda k: (k != n - 1, k != 0, -k)):
+        pos = _byte_positions(k)
+        if exclude.intersection(pos) or np.unique(d[:, k]).size < 64:
+            continue
+        model = identify_crc(d, k, counter)
+        if model is not None:
+            return pos, model.name
+    return None
 
 
 def reliability(stats: BitStatistics) -> str:
@@ -462,8 +486,13 @@ def propose(stats: BitStatistics, recent_payloads: np.ndarray | None = None) -> 
     const = stats.constant
     checks = find_checksums(recent)
     for chk in checks:
-        signals = _split_out(signals, chk, "checksum", const)
-    for cnt in find_counters(recent, {p for f in checks for p in f}):
+        signals = _split_out(signals, chk, "checksum", const, "suma o XOR")
+    counters = find_counters(recent, {p for f in checks for p in f})
+    if not checks:
+        crc = find_crc(recent, counters, {p for f in counters for p in f})
+        if crc is not None:
+            signals = _split_out(signals, crc[0], "checksum", const, crc[1])
+    for cnt in counters:
         signals = _split_out(signals, cnt, "counter", const)
     bits = np.unpackbits(recent, axis=1)[:, : stats.width]
     return assign_signedness(signals, bits)

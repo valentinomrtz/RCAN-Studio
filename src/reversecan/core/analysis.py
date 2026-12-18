@@ -111,6 +111,33 @@ def detect_checksum(frames: Sequence[bytes], index: int, arb_id: int, pre: list[
     return ""
 
 
+# CRC por ID: (tramas al calcularlo, byte, nombre). Probar 256 polinomios cuesta ~0,1 s por byte, así
+# que no se repite en cada refresco: solo cuando el ID ha duplicado sus tramas desde el último intento.
+_CRC_CACHE: dict[tuple[int, bool], tuple[int, int, str]] = {}
+
+
+def _detect_crc(stats: MessageStats, frames: Sequence[bytes], candidates: list[int]) -> tuple[int, str]:
+    import numpy as np
+
+    from .crc import identify_crc
+
+    key = (stats.arbitration_id, stats.is_extended)
+    cached = _CRC_CACHE.get(key)
+    if cached is not None and (cached[2] or stats.count < 2 * cached[0]):
+        return cached[1], cached[2]
+    usable = [f for f in frames if len(f) == stats.dlc]
+    found = (-1, "")
+    if len(usable) >= 64 and candidates:
+        d = np.frombuffer(b"".join(usable), dtype=np.uint8).reshape(len(usable), stats.dlc)
+        for i in sorted(candidates, key=lambda i: (i != stats.dlc - 1, i != 0, -i)):  # último, primero, resto
+            model = identify_crc(d, i)
+            if model is not None:
+                found = (i, model.name)
+                break
+    _CRC_CACHE[key] = (stats.count, *found)
+    return found
+
+
 def classify_bytes(stats: MessageStats) -> list[ByteRole]:
     frames = _recent(stats)
     pre = [_sum_xor(f) for f in frames]
@@ -121,6 +148,12 @@ def classify_bytes(stats: MessageStats) -> list[ByteRole]:
     xor_bytes = [i for i, name in checksums.items() if name.startswith("XOR")]
     for i in xor_bytes[:-1]:
         checksums[i] = ""
+    if not any(checksums.values()) and stats.count >= MIN_FRAMES:
+        # Sin suma ni XOR: ¿CRC-8? Candidatos = bytes con muchos valores distintos que no son contador.
+        wide = [i for i in range(stats.dlc) if len(stats.byte_values[i]) >= 64 and not detect_counter(frames, i)]
+        crc_byte, crc_name = _detect_crc(stats, frames, wide)
+        if crc_byte >= 0:
+            checksums[crc_byte] = crc_name
     roles: list[ByteRole] = []
     for i in range(stats.dlc):
         uniq = len(stats.byte_values[i])

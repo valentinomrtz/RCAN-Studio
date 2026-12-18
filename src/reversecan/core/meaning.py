@@ -247,12 +247,15 @@ def find_signal(candidates: Sequence[Candidate], ref_t, ref_y, max_offset: float
 def candidates_from_store(store, keys=None) -> list[Candidate]:
     """Candidatas a partir de la captura: señales propuestas (autodbc) sobre el historial de cada ID."""
     from .autodbc import propose
+    from .diag import is_diag_id
     from .frame import format_id
 
     out: list[Candidate] = []
     for key, stats in store.messages.items():
         if keys is not None and key not in keys:
             continue
+        if is_diag_id(key):
+            continue  # el diagnóstico no es el bus del coche (y la respuesta OBD-II «coincidiría» consigo misma)
         bs = stats.bitstats
         if bs is None or bs.constant.all():
             continue

@@ -41,6 +41,7 @@ from ..core.aim_formats import write_aim_csv
 from ..core.dbc import SignalDatabase
 from ..core.export import export_signals_csv
 from ..core.frame import CanFrame, MessageKey, format_data, format_id, parse_trace_query
+from ..core.j1939 import name_for as j1939_name
 from ..core.learn import describe, signal_name, signal_spec
 from ..core.project import (
     PROJECT_EXT,
@@ -54,6 +55,7 @@ from ..core.sources import FrameSource, Recorder, SessionMetadata, SourceConfig,
 from ..core.store import MessageStore
 from .autodbc_dialog import AutoDbcDialog
 from .compare_dialog import CompareDialog
+from .diag_dialog import DiagDialog
 from .dialogs import (
     AIM_CSV_FILTER,
     LOG_FILTER,
@@ -324,7 +326,7 @@ class MainWindow(QMainWindow):
         self._apply_db_columns()
 
     def _apply_db_columns(self) -> None:
-        hide = self.db is None and not self.notes
+        hide = self.db is None and not self.notes and not any(j1939_name(k) for k in self.store.messages)
         self.msg_view.setColumnHidden(MessageTableModel.COL_NAME, hide)
         self.trace_view.setColumnHidden(TraceTableModel.COL_NAME, hide)
 
@@ -495,7 +497,10 @@ class MainWindow(QMainWindow):
         self.a_vehicle = QAction("Reconocer vehículo…", self, shortcut=QKeySequence("Ctrl+Shift+V"),
                                  triggered=self.open_vehicle)
         self.a_vehicle.setStatusTip("Busca en el catálogo opendbc un DBC que encaje con la captura")
-        for a in (self.a_vehicle, None, self.a_ref, self.a_unref, self.a_ref_only, None, self.a_marker,
+        self.a_diag = QAction("Diagnóstico (ISO-TP · UDS · OBD-II)…", self, shortcut=QKeySequence("Ctrl+Shift+U"),
+                              triggered=self.open_diag)
+        self.a_diag.setStatusTip("Traduce el diagnóstico (lector OBD-II, herramienta de taller) presente en la captura")
+        for a in (self.a_vehicle, self.a_diag, None, self.a_ref, self.a_unref, self.a_ref_only, None, self.a_marker,
                   self.a_clear_markers, None,
                   self.a_learn, self.a_finder, self.a_compare, self.a_autodbc, self.a_reference, None, self.a_note, None, self.a_stats):
             an.addSeparator() if a is None else an.addAction(a)
@@ -1044,6 +1049,23 @@ class MainWindow(QMainWindow):
         dlg.status.setText(text + ". Guarda el DBC para conservarlas.")
         self.statusBar().showMessage(text, 8000)
 
+    def _reference_series(self) -> dict:
+        """Curvas de la gráfica más las magnitudes OBD-II/UDS que haya en la captura."""
+        from ..core.diag import analyze, frames_from_store
+
+        series = dict(self._plot_series_data())
+        series.update(analyze(frames_from_store(self.store)).series)
+        return series
+
+    def open_diag(self) -> None:
+        if not self.store.messages:
+            QMessageBox.information(self, "Diagnóstico", "Primero captura tráfico (o abre una grabación).")
+            return
+        dlg = DiagDialog(self.store, self)
+        dlg.referenceRequested.connect(self.open_reference)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dlg.show()
+
     def open_vehicle(self) -> None:
         if not self.store.messages:
             QMessageBox.information(self, "Reconocer vehículo", "Primero captura tráfico (o abre una grabación).")
@@ -1073,7 +1095,7 @@ class MainWindow(QMainWindow):
         if not self.store.messages:
             QMessageBox.information(self, "Identificar con referencia", "Primero captura tráfico (o abre una grabación).")
             return
-        dlg = ReferenceDialog(self.store, self._plot_series_data, self)
+        dlg = ReferenceDialog(self.store, self._reference_series, self)
         dlg.createRequested.connect(lambda key, dlc, values, d=dlg: self._on_reference_create(key, dlc, values, d))
         dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dlg.show()
@@ -1257,6 +1279,8 @@ class MainWindow(QMainWindow):
         if not self.paused:
             new_keys = self.store.ingest(frames)
             self.msg_model.add_keys(new_keys)
+            if new_keys and any(j1939_name(k) for k in new_keys):
+                self._apply_db_columns()
             self.trace_model.append(frames)
             self.plot.feed(frames)
             self._fps_frames += len(frames)
@@ -1394,7 +1418,7 @@ class MainWindow(QMainWindow):
             "correlaciona con otra señal. <b>M</b> añade un marcador de evento; <b>F2</b> anota un ID.</p>"
             "<p><b>Atajos:</b> Ctrl+K conectar · Espacio pausar · Ctrl+L limpiar · N / Shift+N referencia · "
             "Ctrl+R grabar · Ctrl+D DBC · Ctrl+S guardar DBC · Ctrl+B estadísticas · Ctrl+T transmitir · Ctrl+F filtrar · "
-            "Ctrl+G buscador · Ctrl+Shift+A asignar funciones · Ctrl+Shift+C comparar capturas · Ctrl+Shift+D proponer DBC · Ctrl+Shift+R identificar con referencia · Ctrl+Shift+V reconocer vehículo · "
+            "Ctrl+G buscador · Ctrl+Shift+A asignar funciones · Ctrl+Shift+C comparar capturas · Ctrl+Shift+D proponer DBC · Ctrl+Shift+R identificar con referencia · Ctrl+Shift+V reconocer vehículo · Ctrl+Shift+U diagnóstico · "
             "Ctrl+Shift+S/O proyecto</p>",
         )
 

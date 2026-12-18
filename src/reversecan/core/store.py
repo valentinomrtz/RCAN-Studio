@@ -9,11 +9,14 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Iterable
 
+from .autodbc import BitStatistics
+from .ecu_map import PeriodAccumulator
 from .frame import CanFrame, MessageKey, estimate_frame_bits
 
 MAX_BYTES = 64  # CAN FD
 DEFAULT_HISTORY = 6000  # tramas guardadas por ID para gráficas
 DEFAULT_TRACE = 20000  # tramas guardadas en la traza cronológica
+BITSTATS_BATCH = 256  # tramas acumuladas antes de actualizar la estadística de bits (vectorizada)
 
 
 class MessageStats:
@@ -22,6 +25,9 @@ class MessageStats:
     __slots__ = (
         "arbitration_id",
         "bit_flips",
+        "_bitstats",
+        "_pending",
+        "timing",
         "byte_change_count",
         "byte_change_dir",
         "byte_change_ts",
@@ -63,6 +69,9 @@ class MessageStats:
         self.dt_min = float("inf")  # ciclo mínimo observado (TMin), s
         self.dt_max = 0.0  # ciclo máximo observado (TMax), s
         self.jitter_ema = 0.0
+        self._bitstats: BitStatistics | None = None  # estadística de toda la captura (no solo del historial)
+        self._pending: list[bytes] = []
+        self.timing = PeriodAccumulator()  # periodo exacto (deriva del reloj de la ECU) para el mapa de ECUs
 
     @property
     def key(self) -> MessageKey:
@@ -116,6 +125,31 @@ class MessageStats:
         self.last_ts = frame.timestamp
         self.data = new
         self.history.append((frame.timestamp, new))
+        self.timing.update(frame.timestamp)
+        if new:
+            if self._pending and len(self._pending[0]) != len(new):
+                self._flush_bits()
+            self._pending.append(new)
+            if len(self._pending) >= BITSTATS_BATCH:
+                self._flush_bits()
+
+    def _flush_bits(self) -> None:
+        if not self._pending:
+            return
+        import numpy as np
+
+        width = 8 * len(self._pending[0])
+        if self._bitstats is None or self._bitstats.width != width:
+            self._bitstats = BitStatistics(width)  # cambio de DLC: se empieza de cero
+        payload = np.frombuffer(b"".join(self._pending), dtype=np.uint8).reshape(len(self._pending), -1)
+        self._bitstats.update(payload)
+        self._pending.clear()
+
+    @property
+    def bitstats(self) -> BitStatistics | None:
+        """Estadística de cambios de bit (co-cambios) de toda la captura, para proponer señales."""
+        self._flush_bits()
+        return self._bitstats
 
     # ------------------------------------------------------- referencia (notch)
     def set_reference(self) -> None:

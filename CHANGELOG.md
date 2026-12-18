@@ -2,6 +2,136 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
+## [Sin publicar]
+
+## [0.4.0] — 2026-12-18
+
+Esta versión se centra en **trabajar sin DBC**. La aplicación propone las señales de cada ID, deduce
+su significado y su escala a partir de una referencia (GPS, OBD-II, un registro externo), reconoce el
+coche contra el catálogo de opendbc, traduce el diagnóstico (UDS, OBD-II, J1939) y agrupa los IDs por
+la ECU que los envía. Cada método se basa en publicaciones académicas (ver `docs/research.md`) y se ha
+medido con datos reales de conducción (comma2k19) en un banco reproducible (`bench/`).
+
+### Añadido
+
+#### Proponer DBC: `Ctrl+Shift+D` (Análisis › Proponer DBC…)
+Para cuando no hay DBC del coche. A partir del tráfico capturado, propone para cada ID:
+- **Dónde empieza y acaba cada señal y su orden de bytes** (Intel o Motorola). Se usa la heurística
+  de CAN-D (Verma et al., IEEE TVT 2021): probabilidades condicionadas entre bits vecinos y la mejor
+  de las 577 combinaciones de fronteras entre bytes.
+- **Signo** (con o sin), con la heurística de CAN-D sobre los dos bits más significativos.
+- **Contadores y checksums**, reconocidos por su valor y no solo por su estadística: un campo que
+  avanza +1 en cada trama, o uno cuya suma o XOR con el resto del mensaje es constante (Toyota,
+  Honda…).
+- **Fiabilidad** según las tramas vistas: «pocos datos», «media» o «alta». Los IDs con pocos datos
+  no se marcan por defecto.
+
+Las señales marcadas se añaden al DBC (`SIG_<byte>_<bit>`, `COUNTER_…`, `CHECKSUM_…`) y se decodifican
+al momento; las que solapan con señales existentes se omiten. Por defecto solo se listan los IDs sin
+señales en el DBC.
+
+La estadística se acumula durante **toda la captura** (por lotes de 256 tramas, ~32 KB por ID), no
+solo sobre el historial que se grafica: el método necesita miles de tramas por ID.
+
+#### Mapa de ECUs: `Ctrl+Shift+E` (Análisis › Mapa de ECUs…)
+Agrupa los IDs por la ECU que los envía, sin DBC, por la **deriva del reloj** de cada unidad (CIDS,
+CANvas).
+- **Cómo funciona:** el almacén ajusta el periodo exacto de cada ID durante toda la captura, con una
+  regresión acumulada O(1) que se trocea en las pausas. Dos IDs son de la misma ECU si sus periodos
+  guardan una proporción sencilla (1:1, 2:1, 5:3…) hasta unas pocas ppm. Se agrupan con enlace
+  completo para evitar los «puentes» entre ECUs.
+- **Precisión:** funciona con marcas de tiempo ruidosas, porque el ruido se promedia sobre miles de
+  tramas. En comma2k19, que registra por lotes con unos 4 ms de ruido, las derivas salen con
+  décimas de ppm.
+- **Resultado en el Civic** (`python -m bench.ecu_map`, 14 min): todos los IDs del ABS (VSA,
+  +2070 ppm) juntos, la dirección (EPS) aparte, y el motor (PCM) en grupos propios. Frente a los
+  emisores del DBC: precisión 0,84 por parejas y cobertura 0,63, limitada porque opendbc llama
+  «PCM» a IDs con tres relojes distintos.
+- «Anotar ECU n en las notas» marca cada ID con su grupo.
+
+#### Fórmula de DID del fabricante (en Diagnóstico)
+- Si se selecciona una respuesta «Leer dato (DID)», «Anotar valor…» recoge lo que mostraba la
+  herramienta de taller, con nombre y unidad.
+- Con 3 valores distintos, la aplicación prueba las interpretaciones habituales de los bytes, de la
+  más simple a la más compleja (un byte, 16 bits BE/LE con y sin signo, 24/32 bits, combinación
+  lineal), y se queda con la primera que reproduce los valores hasta el redondeo de la pantalla.
+- Desde ese momento el DID se traduce en cada respuesta («→ 87.1 °C»), aparece como referencia
+  física en «Identificar con referencia» y se guarda en el proyecto.
+
+#### Diagnóstico: `Ctrl+Shift+U` (Análisis › Diagnóstico…)
+Si la captura incluye un lector OBD-II o una herramienta de taller, la aplicación lo traduce. No
+transmite nada.
+- **ISO-TP:** reensambla tramas simples, primera y consecutivas (11 bits 0x600–0x7FF y 29 bits
+  0x18DA/0x18DB). Un mensaje con una trama perdida se descarta en lugar de mostrarse corrupto.
+- **UDS:** servicios con nombre, sesiones, acceso de seguridad, DID (con los estándar 0xF18x/0xF19x
+  y el VIN 0xF190), DTC y respuestas negativas explicadas («clave no válida»…).
+- **OBD-II:** 30 PID con su fórmula (velocidad, RPM, temperaturas, pedal, combustible…), DTC (modos 03,
+  07, 0A) y VIN (modo 09), con el fabricante deducido del WMI.
+- **El lector OBD-II como referencia:** cada PID con valores se convierte en una serie temporal que
+  aparece sola en «Identificar con referencia». Basta grabar con un lector barato conectado para
+  encontrar la velocidad o las RPM del CAN propio del coche, con su factor. Probado de principio a
+  fin: encuentra la velocidad del simulador con factor 0,01 y offset 0, que es justo lo del DBC.
+
+#### CRC-8 en «Proponer DBC» y en el inspector
+- Reconoce checksums **CRC-8 de cualquier polinomio** sin conocer init ni xorout. Funciona aunque el
+  CRC incluya bytes constantes (un «data ID» de AUTOSAR) o un **byte mágico distinto por valor del
+  contador** (Volkswagen MQB, AUTOSAR E2E). Pone nombre a los polinomios conocidos (SAE-J1850,
+  AUTOSAR 8H2F…).
+- Se aprovecha que el CRC es afín: basta comprobar que `CRC ⊕ CRC_init0(datos)` es constante. Cuesta
+  ~0,1 s por byte, y en el inspector solo se repite cuando el ID ha duplicado sus tramas.
+- Sin falsos positivos en los 136 IDs reales del banco (RAV4 y Civic).
+
+#### J1939
+- Los IDs extendidos con un PGN J1939 conocido muestran su nombre aunque no haya DBC (por ejemplo,
+  «J1939 CCVS · PGN 65265 · SA 0x00»).
+
+#### Reconocer vehículo: `Ctrl+Shift+V` (Análisis › Reconocer vehículo…)
+Si el coche está en opendbc, ya no hace falta ingeniería inversa: se carga su DBC.
+- La aplicación trae **86 DBC de opendbc** (MIT, 0,9 MB comprimidos, sin conexión), montados igual que
+  su generador. `scripts/build_opendbc_catalog.py` los regenera desde el tarball de un commit concreto
+  sin ejecutar nada de él.
+- Puntúa cada DBC por tres criterios: IDs de la captura que define con la misma longitud, bits que
+  cambian que caen dentro de sus señales, y contadores que avanzan +1 como dice el DBC.
+- El veredicto dice la marca (clara si supera ≥ 1,5× a la mejor de otra marca), el DBC más probable y
+  las alternativas de la misma marca que quedan casi igual. Un clic lo carga.
+- En el banco (`python -m bench.vehicle`) reconoce el **RAV4** (`toyota_nodsu_pt`) y el **Civic**
+  (`honda_civic_touring_2016_can`) con solo 10 s de tráfico, con un margen de marca de 3× y 6×, en
+  menos de 0,1 s. El simulador no se confunde con ningún coche.
+
+### Corregido
+- **DBC de opendbc y similares que no se podían abrir.** Ahora se cargan, corrigiendo al vuelo:
+  - IDs extendidos sin el bit 31;
+  - números escritos como `.25`;
+  - nombres que empiezan por dígito;
+  - comentarios inválidos.
+
+  Así entran 14 de los 18 DBC de opendbc que cantools rechazaba.
+
+#### Identificar con referencia: `Ctrl+Shift+R` (Análisis › Identificar con referencia…)
+Para saber **qué señal es la velocidad** (o las RPM, el volante, la aceleración…) y con qué escala.
+- La referencia es una magnitud medida por otro medio: un **CSV** (detecta separador `,`/`;`/tabulador,
+  decimal con coma y la columna de tiempo, en s o ms) o una **curva de la gráfica**.
+- **Relojes distintos:** si el CSV empezó con la captura se alinean los inicios, y además se busca
+  automáticamente el desfase (hasta ±60 s por defecto) por correlación cruzada.
+- Ordena las señales propuestas por correlación, con retardo fino de ±1 s, y ajusta
+  `referencia = factor · bruto + offset`. El factor se redondea a un valor típico de DBC (0,01, 0,25,
+  1/256…) y el offset a 0 cuando eso no empeora el ajuste más de un 2 %.
+- «Crear señal en el DBC» la añade con nombre, unidad, factor y offset.
+- En el banco (`python -m bench.meaning`, referencias de GPS e IMU de comma2k19 y reloj desplazado
+  42,3 s), acierta 7 de 8 magnitudes en el RAV4 y el Civic, con el desfase recuperado a ±0,2 s. La
+  octava es una aceleración lateral que la app encuentra en unos bits que **no están en el DBC de
+  opendbc**. El buscador por bytes que ya existía acierta 5 de 8.
+
+#### Banco de pruebas (`bench/`) y notas de investigación (`docs/research.md`)
+- Mide los detectores de señales con datos reales (comma2k19: Toyota RAV4 y Honda Civic) contra los
+  DBC de opendbc. Descarga solo lo necesario (~1 MB por minuto de conducción).
+- Resultados, 20 min por coche:
+
+  | | F1 cortes no obvios | Señales exactas | Error de señal |
+  |---|---:|---:|---:|
+  | RAV4: mejor método simple → **Proponer DBC** | 0,46 → **0,63** | 45 % → **73 %** | 0,050 → **0,026** |
+  | Civic: mejor método simple → **Proponer DBC** | 0,42 → **0,88** | 43 % → **89 %** | 0,068 → **0,016** |
+
 ## [0.3.0] — 2026-12-17
 
 Esta versión se centra en que **encontrar una señal cueste minutos, no horas**. Antes, el flujo era

@@ -18,6 +18,7 @@ VERSION_TUPLE = tuple(int(x) for x in (VERSION.split(".") + ["0", "0", "0"])[:4]
 # y cantools elige el parser según la extensión: PyInstaller no las ve al analizar los imports.
 hidden = collect_submodules("can.interfaces") + collect_submodules("cantools.database") + collect_submodules("reversecan")
 datas = [(str(ROOT / "examples" / "demo_vehicle.dbc"), "examples"), (str(ROOT / "packaging" / "reversecan.ico"), ".")]
+datas += [(str(ROOT / "src" / "reversecan" / "data" / "opendbc.zip"), "reversecan/data")]  # catálogo opendbc (MIT)
 datas += collect_data_files("can") + collect_data_files("cantools")
 
 # Módulos de Qt y librerías que la aplicación no usa: reducen el tamaño a menos de la mitad.

@@ -39,8 +39,10 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..core.aim_formats import write_aim_csv
 from ..core.dbc import SignalDatabase
+from ..core.did_formula import DidNotes
 from ..core.export import export_signals_csv
 from ..core.frame import CanFrame, MessageKey, format_data, format_id, parse_trace_query
+from ..core.j1939 import name_for as j1939_name
 from ..core.learn import describe, signal_name, signal_spec
 from ..core.project import (
     PROJECT_EXT,
@@ -52,7 +54,9 @@ from ..core.project import (
 )
 from ..core.sources import FrameSource, Recorder, SessionMetadata, SourceConfig, SourceKind, create_source
 from ..core.store import MessageStore
+from .autodbc_dialog import AutoDbcDialog
 from .compare_dialog import CompareDialog
+from .diag_dialog import DiagDialog
 from .dialogs import (
     AIM_CSV_FILTER,
     LOG_FILTER,
@@ -62,15 +66,18 @@ from .dialogs import (
     RecordDialog,
     TransmitPanel,
 )
+from .ecu_dialog import EcuDialog
 from .finder_panel import FinderPanel
 from .inspector import Inspector
 from .learn_dialog import LearnDialog
 from .models import ByteDelegate, IdFilterProxy, MessageTableModel, PlaceholderTable, TraceTableModel
 from .plot import PlotPanel
+from .reference_dialog import ReferenceDialog
 from .stats import BusStatistics
 from .streamer_panel import StreamerPanel
 from .theme import C, app_icon, apply_theme, icon
 from .tour import GuidedTour, build_steps
+from .vehicle_dialog import VehicleDialog
 
 UI_INTERVAL_MS = 50  # 20 Hz
 MAX_DRAIN = 50_000
@@ -113,6 +120,7 @@ class MainWindow(QMainWindow):
         self._project_path = ""
         self.markers: list[tuple[float, str]] = []
         self.learn_dialog: LearnDialog | None = None
+        self.did_notes = DidNotes()  # valores anotados de DID UDS (fase 5), se guardan en el proyecto
         self._recordings: list[str] = []
         self.db: SignalDatabase | None = None
         self.paused = False
@@ -321,7 +329,7 @@ class MainWindow(QMainWindow):
         self._apply_db_columns()
 
     def _apply_db_columns(self) -> None:
-        hide = self.db is None and not self.notes
+        hide = self.db is None and not self.notes and not any(j1939_name(k) for k in self.store.messages)
         self.msg_view.setColumnHidden(MessageTableModel.COL_NAME, hide)
         self.trace_view.setColumnHidden(TraceTableModel.COL_NAME, hide)
 
@@ -483,8 +491,23 @@ class MainWindow(QMainWindow):
                                triggered=self.open_learn)
         self.a_compare = QAction("Comparar capturas…", self, shortcut=QKeySequence("Ctrl+Shift+C"),
                                  triggered=self.compare_captures)
-        for a in (self.a_ref, self.a_unref, self.a_ref_only, None, self.a_marker, self.a_clear_markers, None,
-                  self.a_learn, self.a_finder, self.a_compare, None, self.a_note, None, self.a_stats):
+        self.a_autodbc = QAction("Proponer DBC…", self, shortcut=QKeySequence("Ctrl+Shift+D"),
+                                 triggered=self.open_autodbc)
+        self.a_autodbc.setStatusTip("Propone las señales de cada ID a partir del tráfico capturado")
+        self.a_reference = QAction("Identificar con referencia…", self, shortcut=QKeySequence("Ctrl+Shift+R"),
+                                   triggered=self.open_reference)
+        self.a_reference.setStatusTip("Qué señal es la velocidad (u otra magnitud) y su escala, a partir de un CSV o una curva")
+        self.a_vehicle = QAction("Reconocer vehículo…", self, shortcut=QKeySequence("Ctrl+Shift+V"),
+                                 triggered=self.open_vehicle)
+        self.a_vehicle.setStatusTip("Busca en el catálogo opendbc un DBC que encaje con la captura")
+        self.a_diag = QAction("Diagnóstico (ISO-TP · UDS · OBD-II)…", self, shortcut=QKeySequence("Ctrl+Shift+U"),
+                              triggered=self.open_diag)
+        self.a_diag.setStatusTip("Traduce el diagnóstico (lector OBD-II, herramienta de taller) presente en la captura")
+        self.a_ecus = QAction("Mapa de ECUs…", self, shortcut=QKeySequence("Ctrl+Shift+E"), triggered=self.open_ecus)
+        self.a_ecus.setStatusTip("Agrupa los IDs por la ECU que los envía (deriva del reloj de cada unidad)")
+        for a in (self.a_vehicle, self.a_diag, self.a_ecus, None, self.a_ref, self.a_unref, self.a_ref_only, None, self.a_marker,
+                  self.a_clear_markers, None,
+                  self.a_learn, self.a_finder, self.a_compare, self.a_autodbc, self.a_reference, None, self.a_note, None, self.a_stats):
             an.addSeparator() if a is None else an.addAction(a)
         v = m.addMenu("&Ver")
         v.addAction(self.a_tx)
@@ -614,6 +637,7 @@ class MainWindow(QMainWindow):
             plotted=plotted,
             source=source,
             recordings=list(dict.fromkeys(self._recordings)),
+            did_values=self.did_notes.to_json(),
         )
 
     def save_project(self) -> None:
@@ -667,6 +691,11 @@ class MainWindow(QMainWindow):
             else:
                 self.plot.set_signal(sid[1], sid[2], True)
         self._recordings = list(project.recordings)
+        self.did_notes.clear()
+        loaded = DidNotes.from_json(project.did_values)
+        self.did_notes.samples.update(loaded.samples)
+        self.did_notes.names.update(loaded.names)
+        self.did_notes.units.update(loaded.units)
         self._project_path = path
         self._remember_recent(path)
         self._apply_db_columns()
@@ -991,6 +1020,121 @@ class MainWindow(QMainWindow):
         dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dlg.show()
 
+    # ------------------------------------------------------------- proponer DBC
+    def open_autodbc(self) -> None:
+        if not self.store.messages:
+            QMessageBox.information(self, "Proponer DBC", "Primero captura tráfico (o abre una grabación).")
+            return
+
+        def lookup(key: MessageKey) -> tuple[str, int]:
+            if self.db is None:
+                return "", 0
+            return self.db.message_name(key), len(self.db.signal_names(key))
+
+        dlg = AutoDbcDialog(self.store, lookup, self)
+        dlg.addRequested.connect(lambda items, d=dlg: self._on_autodbc_add(items, d))
+        dlg.idActivated.connect(lambda arb, ext: self.focus_id((arb, ext)))
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dlg.show()
+        dlg.refresh()
+
+    def _on_autodbc_add(self, proposals: list, dlg: AutoDbcDialog) -> None:
+        from ..core.autodbc import dbc_args, signal_name
+
+        if self.db is None:
+            self._install_db(SignalDatabase())
+        added = skipped = 0
+        for p in proposals:
+            for sig in sorted(p.signals, key=lambda s: s.positions[0]):
+                try:
+                    self.db.add_signal(p.key, p.dlc, signal_name(sig), **dbc_args(sig))
+                    added += 1
+                except ValueError:  # solapa con una señal existente o el nombre ya existe
+                    skipped += 1
+        self._install_db(self.db)
+        self.msg_model.refresh()
+        dlg._fill_ids()
+        text = f"{added} señales añadidas al DBC en {len(proposals)} IDs"
+        if skipped:
+            text += f" · {skipped} omitidas porque solapan con señales que ya existían"
+        dlg.status.setText(text + ". Guarda el DBC para conservarlas.")
+        self.statusBar().showMessage(text, 8000)
+
+    def _reference_series(self) -> dict:
+        """Curvas de la gráfica más las magnitudes OBD-II/UDS que haya en la captura."""
+        from ..core.diag import analyze, frames_from_store
+
+        series = dict(self._plot_series_data())
+        series.update(analyze(frames_from_store(self.store), self.did_notes).series)
+        return series
+
+    def open_ecus(self) -> None:
+        if not self.store.messages:
+            QMessageBox.information(self, "Mapa de ECUs", "Primero captura tráfico (o abre una grabación).")
+            return
+        dlg = EcuDialog(self.store, self.msg_model.name_of, self)
+        dlg.notesRequested.connect(self._on_ecu_notes)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dlg.show()
+
+    def _on_ecu_notes(self, labels: dict) -> None:
+        import re
+
+        for key, label in labels.items():
+            old = re.sub(r"(^|, )ECU \d+(?=, |$)", "", self.notes.get(key, "")).strip(", ")
+            self.set_note(key, f"{label}, {old}" if old else label)
+        self.statusBar().showMessage(f"Grupo de ECU anotado en {len(labels)} IDs", 6000)
+
+    def open_diag(self) -> None:
+        if not self.store.messages:
+            QMessageBox.information(self, "Diagnóstico", "Primero captura tráfico (o abre una grabación).")
+            return
+        dlg = DiagDialog(self.store, self.did_notes, self)
+        dlg.referenceRequested.connect(self.open_reference)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dlg.show()
+
+    def open_vehicle(self) -> None:
+        if not self.store.messages:
+            QMessageBox.information(self, "Reconocer vehículo", "Primero captura tráfico (o abre una grabación).")
+            return
+        dlg = VehicleDialog(self.store, self)
+        dlg.loadRequested.connect(lambda name, d=dlg: self._load_catalog_dbc(name, d))
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dlg.show()
+
+    def _load_catalog_dbc(self, name: str, dlg: VehicleDialog) -> None:
+        from ..core.vehicle_id import dbc_text
+
+        if not self._confirm_discard_dbc():
+            return
+        try:
+            db = SignalDatabase.from_text(dbc_text(name), name)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "DBC no válido", f"No se pudo cargar {name}:\n\n{exc}")
+            return
+        self._install_db(db)
+        decoded = sum(1 for k in self.store.messages if db.message(k) is not None)
+        msg = f"{name} cargado: {decoded} de {len(self.store.messages)} IDs de la captura se decodifican"
+        dlg.verdict.setText(msg + ". Para conservarlo como fichero, Archivo › Guardar DBC.")
+        self.statusBar().showMessage(msg, 8000)
+
+    def open_reference(self) -> None:
+        if not self.store.messages:
+            QMessageBox.information(self, "Identificar con referencia", "Primero captura tráfico (o abre una grabación).")
+            return
+        dlg = ReferenceDialog(self.store, self._reference_series, self)
+        dlg.createRequested.connect(lambda key, dlc, values, d=dlg: self._on_reference_create(key, dlc, values, d))
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dlg.show()
+
+    def _on_reference_create(self, key: MessageKey, dlc: int, values: dict, dlg: ReferenceDialog) -> None:
+        if self.add_signal_to_db(key, dlc, values):
+            self.focus_id(key)
+            msg = f"{values['name']} creada en {format_id(*key)}h · factor {values['scale']:g}, offset {values['offset']:g}"
+            dlg.status.setText(msg + ". Guarda el DBC para conservarla.")
+            self.statusBar().showMessage(msg, 8000)
+
     def _on_compare_id(self, key: MessageKey, dlg: CompareDialog) -> None:
         if self.focus_id(key):
             return
@@ -1163,6 +1307,8 @@ class MainWindow(QMainWindow):
         if not self.paused:
             new_keys = self.store.ingest(frames)
             self.msg_model.add_keys(new_keys)
+            if new_keys and any(j1939_name(k) for k in new_keys):
+                self._apply_db_columns()
             self.trace_model.append(frames)
             self.plot.feed(frames)
             self._fps_frames += len(frames)
@@ -1300,7 +1446,7 @@ class MainWindow(QMainWindow):
             "correlaciona con otra señal. <b>M</b> añade un marcador de evento; <b>F2</b> anota un ID.</p>"
             "<p><b>Atajos:</b> Ctrl+K conectar · Espacio pausar · Ctrl+L limpiar · N / Shift+N referencia · "
             "Ctrl+R grabar · Ctrl+D DBC · Ctrl+S guardar DBC · Ctrl+B estadísticas · Ctrl+T transmitir · Ctrl+F filtrar · "
-            "Ctrl+G buscador · Ctrl+Shift+A asignar funciones · Ctrl+Shift+C comparar capturas · "
+            "Ctrl+G buscador · Ctrl+Shift+A asignar funciones · Ctrl+Shift+C comparar capturas · Ctrl+Shift+D proponer DBC · Ctrl+Shift+R identificar con referencia · Ctrl+Shift+V reconocer vehículo · Ctrl+Shift+U diagnóstico · Ctrl+Shift+E mapa de ECUs · "
             "Ctrl+Shift+S/O proyecto</p>",
         )
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -48,6 +49,51 @@ def selection_to_signal(a: tuple[int, int], b: tuple[int, int], byte_order: str)
     return msb_byte * 8 + msb_bit, hi - lo + 1
 
 
+# ----------------------------------------------------------------------------- carga tolerante
+_COMMENT = re.compile(r'^CM_ .*?";\s*$', re.MULTILINE | re.DOTALL)
+# Palabras clave seguidas de un ID de mensaje en un DBC.
+_ID_REF = re.compile(r'^(\s*(?:BO_|CM_ BO_|CM_ SG_|VAL_|SIG_VALTYPE_|BO_TX_BU_|BA_ "[^"]*" (?:BO_|SG_)) )(\d+)', re.MULTILINE)
+_BARE_DECIMAL = re.compile(r"(?<=[(,|\[])(-?)\.(\d)")
+_DIGIT_NAME = re.compile(r"^\s*(?:BO_ \d+|SG_) (\d\w*)", re.MULTILINE)
+
+
+def sanitize_dbc(text: str) -> str:
+    """Corrige desviaciones habituales (p. ej. en opendbc) que cantools rechaza.
+
+    - IDs > 0x7FF sin el bit 31 que marca «extendido» en DBC: se marcan.
+    - Números sin cero inicial («.25»): se completan.
+    - Nombres de mensaje o señal que empiezan por dígito: se les antepone «_».
+    """
+
+    def mark(m: re.Match) -> str:
+        v = int(m.group(2))
+        return m.group(1) + str(v | 0x80000000 if 0x7FF < v < 0x80000000 else v)
+
+    text = _ID_REF.sub(mark, text)
+    text = _BARE_DECIMAL.sub(r"\g<1>0.\2", text)
+    for name in set(_DIGIT_NAME.findall(text)):
+        text = re.sub(rf"\b{re.escape(name)}\b", "_" + name, text)
+    return text
+
+
+def load_dbc_text(text: str):
+    """Carga un DBC desde texto; si cantools lo rechaza, reintenta saneado y, si hace falta, sin comentarios."""
+    import cantools
+
+    def load(t: str):
+        return cantools.database.load_string(t, database_format="dbc", strict=False)
+
+    try:
+        return load(text)
+    except Exception:  # noqa: BLE001 - se reintenta saneado
+        pass
+    clean = sanitize_dbc(text)
+    try:
+        return load(clean)
+    except Exception:  # noqa: BLE001 - comentarios inválidos (p. ej. CM_ SG_ sin nombre de señal)
+        return load(_COMMENT.sub("", clean))
+
+
 class SignalDatabase:
     def __init__(self, path: str | None = None):
         import cantools
@@ -56,10 +102,24 @@ class SignalDatabase:
         self.name = Path(path).name if path else "sin título.dbc"
         self.modified = False
         if path:
-            self._db = cantools.database.load_file(path, strict=False)
+            try:
+                self._db = cantools.database.load_file(path, strict=False)
+            except Exception:  # noqa: BLE001 - DBC con desviaciones habituales: se intenta saneado
+                if not str(path).lower().endswith(".dbc"):
+                    raise
+                self._db = load_dbc_text(Path(path).read_text(encoding="utf-8", errors="replace"))
         else:
             self._db = cantools.database.can.Database()
         self._reindex()
+
+    @classmethod
+    def from_text(cls, text: str, name: str) -> SignalDatabase:
+        """DBC cargado desde texto (p. ej. del catálogo opendbc). Sin ruta: guardar pedirá dónde."""
+        db = cls()
+        db._db = load_dbc_text(text)
+        db.name = name
+        db._reindex()
+        return db
 
     def _reindex(self) -> None:
         self._by_key = {}

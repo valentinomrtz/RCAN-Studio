@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem,
 
 from ..core.dbc import SignalDatabase
 from ..core.frame import CanFrame, MessageKey, format_data, format_id
+from ..core.j1939 import name_for as j1939_name
 from ..core.store import MessageStats, MessageStore
 from .theme import C, mono_font
 
@@ -70,7 +71,7 @@ class MessageTableModel(QAbstractTableModel):
 
     def name_of(self, key: MessageKey) -> str:
         """Nombre del DBC y, si la hay, la nota del usuario («ENGINE_DATA · ¿rpm?»)."""
-        name = self.db.message_name(key) if self.db else ""
+        name = (self.db.message_name(key) if self.db else "") or j1939_name(key)
         note = self.notes.get(key, "")
         return f"{name} · {note}" if name and note else (name or note)
 
@@ -312,7 +313,7 @@ class TraceTableModel(QAbstractTableModel):
 
     def name_of(self, key: MessageKey) -> str:
         """Nombre del DBC y, si la hay, la nota del usuario («ENGINE_DATA · ¿rpm?»)."""
-        name = self.db.message_name(key) if self.db else ""
+        name = (self.db.message_name(key) if self.db else "") or j1939_name(key)
         note = self.notes.get(key, "")
         return f"{name} · {note}" if name and note else (name or note)
 

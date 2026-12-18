@@ -64,6 +64,7 @@ class Project:
     source: dict = field(default_factory=dict)  # SourceConfig serializado (sin datos sensibles)
     recordings: list[str] = field(default_factory=list)  # capturas asociadas al proyecto
     comment: str = ""
+    did_values: list[dict] = field(default_factory=list)  # valores anotados de DID UDS (DidNotes.to_json)
 
     # --------------------------------------------------------------- E/S
     def save(self, path: str | Path) -> None:
@@ -100,6 +101,7 @@ class Project:
             source=dict(data.get("source") or {}),
             recordings=[_absolute(str(p), base) for p in data.get("recordings", [])],
             comment=str(data.get("comment", "")),
+            did_values=[d for d in data.get("did_values", []) if isinstance(d, dict)],
         )
 
 

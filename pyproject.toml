@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reversecan"
-version = "0.3.0"
+version = "0.4.0"
 description = "ReverseCAN Studio: análisis e ingeniería inversa de bus CAN"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -29,9 +29,12 @@ reversecan = "reversecan.__main__:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"reversecan.data" = ["opendbc.zip"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 markers = ["slow: pruebas largas (rendimiento, simulaciones de un minuto); ejecútalas con -m slow"]
 addopts = "-m \"not slow\""
 

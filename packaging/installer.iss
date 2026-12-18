@@ -8,7 +8,7 @@
 #define AppName "RCAN Studio"
 #define AppExe "RCAN Studio.exe"
 #define AppPublisher "Valentino Martínez Linares"
-#define AppUrl "https://github.com/valentinomrtz/ReverseCanEngineering"
+#define AppUrl "https://github.com/valentinomrtz/RCAN-Studio"
 
 [Setup]
 ; AppId identifica la aplicación entre versiones: no cambiarlo o las actualizaciones se instalarán aparte.

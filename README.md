@@ -99,7 +99,7 @@ sniffer CAN genérico (PEAK, Kvaser, Vector, CANable…) y no depende de softwar
 ## Instalación
 
 **Windows, como aplicación:** descarga `RCAN-Studio-<versión>-Setup.exe` de
-[Releases](https://github.com/valentinomrtz/ReverseCanEngineering/releases) y ejecútalo. No necesita
+[Releases](https://github.com/valentinomrtz/RCAN-Studio/releases) y ejecútalo. No necesita
 Python ni permisos de administrador. Crea accesos en el menú Inicio (normal y con simulador), asocia
 los proyectos `.rcproj` y se desinstala desde *Configuración › Aplicaciones*.
 
@@ -117,16 +117,16 @@ los proyectos `.rcproj` y se desinstala desde *Configuración › Aplicaciones*.
 **Windows (PowerShell)**
 
 ```powershell
-git clone https://github.com/valentinomrtz/ReverseCanEngineering.git
-cd ReverseCanEngineering
+git clone https://github.com/valentinomrtz/RCAN-Studio.git
+cd RCAN-Studio
 .\scripts\setup.ps1
 ```
 
 **Linux / macOS**
 
 ```bash
-git clone https://github.com/valentinomrtz/ReverseCanEngineering.git
-cd ReverseCanEngineering
+git clone https://github.com/valentinomrtz/RCAN-Studio.git
+cd RCAN-Studio
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 ```

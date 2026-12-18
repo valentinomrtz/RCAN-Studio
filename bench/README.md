@@ -62,6 +62,16 @@ magnitud no está en el bus y no se puntúa (giro en x/y y aceleración vertical
 20–29 del ID 0x094 (no definidos en opendbc) que a ninguna señal del DBC. La señal llamada
 `LAT_ACCEL` (r = 0,68) se comporta en realidad como la guiñada (r = 0,99 con el giróscopo z).
 
+## Fase 4: reconocer vehículo (`python -m bench.vehicle`)
+
+| Captura | Tráfico | 1.º | Margen de marca | Alternativas cercanas (misma marca) |
+|---|---:|---|---:|---|
+| RAV4 | 10 s / 60 s / 20 min | `toyota_nodsu_pt.dbc` ✓ | 3,2–3,5× | `toyota_new_mc_pt`, `toyota_tnga_k_pt` |
+| Civic | 10 s / 60 s / 20 min | `honda_civic_touring_2016_can.dbc` ✓ | 5,5–5,7× | `honda_clarity_hybrid_2018`, `honda_civic_hatchback_ex_2017`… |
+| Simulador | 10 s / 60 s / 2 min | ninguno ✓ | — | — |
+
+comma2k19 no guarda el DLC, así que en el banco no se compara; en una captura real sí, y discrimina más.
+
 ## Resultados de partida (17-12-2026, 20 min por coche)
 
 | Conjunto | Detector | F1 f+ | F1 f− | Cortes f− | Señales exactas | Error de señal |

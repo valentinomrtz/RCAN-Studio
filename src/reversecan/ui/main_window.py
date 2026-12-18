@@ -73,6 +73,7 @@ from .stats import BusStatistics
 from .streamer_panel import StreamerPanel
 from .theme import C, app_icon, apply_theme, icon
 from .tour import GuidedTour, build_steps
+from .vehicle_dialog import VehicleDialog
 
 UI_INTERVAL_MS = 50  # 20 Hz
 MAX_DRAIN = 50_000
@@ -491,7 +492,11 @@ class MainWindow(QMainWindow):
         self.a_reference = QAction("Identificar con referencia…", self, shortcut=QKeySequence("Ctrl+Shift+R"),
                                    triggered=self.open_reference)
         self.a_reference.setStatusTip("Qué señal es la velocidad (u otra magnitud) y su escala, a partir de un CSV o una curva")
-        for a in (self.a_ref, self.a_unref, self.a_ref_only, None, self.a_marker, self.a_clear_markers, None,
+        self.a_vehicle = QAction("Reconocer vehículo…", self, shortcut=QKeySequence("Ctrl+Shift+V"),
+                                 triggered=self.open_vehicle)
+        self.a_vehicle.setStatusTip("Busca en el catálogo opendbc un DBC que encaje con la captura")
+        for a in (self.a_vehicle, None, self.a_ref, self.a_unref, self.a_ref_only, None, self.a_marker,
+                  self.a_clear_markers, None,
                   self.a_learn, self.a_finder, self.a_compare, self.a_autodbc, self.a_reference, None, self.a_note, None, self.a_stats):
             an.addSeparator() if a is None else an.addAction(a)
         v = m.addMenu("&Ver")
@@ -1039,6 +1044,31 @@ class MainWindow(QMainWindow):
         dlg.status.setText(text + ". Guarda el DBC para conservarlas.")
         self.statusBar().showMessage(text, 8000)
 
+    def open_vehicle(self) -> None:
+        if not self.store.messages:
+            QMessageBox.information(self, "Reconocer vehículo", "Primero captura tráfico (o abre una grabación).")
+            return
+        dlg = VehicleDialog(self.store, self)
+        dlg.loadRequested.connect(lambda name, d=dlg: self._load_catalog_dbc(name, d))
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dlg.show()
+
+    def _load_catalog_dbc(self, name: str, dlg: VehicleDialog) -> None:
+        from ..core.vehicle_id import dbc_text
+
+        if not self._confirm_discard_dbc():
+            return
+        try:
+            db = SignalDatabase.from_text(dbc_text(name), name)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "DBC no válido", f"No se pudo cargar {name}:\n\n{exc}")
+            return
+        self._install_db(db)
+        decoded = sum(1 for k in self.store.messages if db.message(k) is not None)
+        msg = f"{name} cargado: {decoded} de {len(self.store.messages)} IDs de la captura se decodifican"
+        dlg.verdict.setText(msg + ". Para conservarlo como fichero, Archivo › Guardar DBC.")
+        self.statusBar().showMessage(msg, 8000)
+
     def open_reference(self) -> None:
         if not self.store.messages:
             QMessageBox.information(self, "Identificar con referencia", "Primero captura tráfico (o abre una grabación).")
@@ -1364,7 +1394,7 @@ class MainWindow(QMainWindow):
             "correlaciona con otra señal. <b>M</b> añade un marcador de evento; <b>F2</b> anota un ID.</p>"
             "<p><b>Atajos:</b> Ctrl+K conectar · Espacio pausar · Ctrl+L limpiar · N / Shift+N referencia · "
             "Ctrl+R grabar · Ctrl+D DBC · Ctrl+S guardar DBC · Ctrl+B estadísticas · Ctrl+T transmitir · Ctrl+F filtrar · "
-            "Ctrl+G buscador · Ctrl+Shift+A asignar funciones · Ctrl+Shift+C comparar capturas · Ctrl+Shift+D proponer DBC · Ctrl+Shift+R identificar con referencia · "
+            "Ctrl+G buscador · Ctrl+Shift+A asignar funciones · Ctrl+Shift+C comparar capturas · Ctrl+Shift+D proponer DBC · Ctrl+Shift+R identificar con referencia · Ctrl+Shift+V reconocer vehículo · "
             "Ctrl+Shift+S/O proyecto</p>",
         )
 

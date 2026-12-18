@@ -25,6 +25,28 @@ señales en el DBC.
 La estadística se acumula durante **toda la captura** (por lotes de 256 tramas, ~32 KB por ID), no
 solo sobre el historial que se grafica: el método necesita miles de tramas por ID.
 
+#### Reconocer vehículo: `Ctrl+Shift+V` (Análisis › Reconocer vehículo…)
+Si el coche está en opendbc, ya no hace falta ingeniería inversa: se carga su DBC.
+- La aplicación trae **86 DBC de opendbc** (MIT, 0,9 MB comprimidos, sin conexión), montados igual que
+  su generador. `scripts/build_opendbc_catalog.py` los regenera desde el tarball de un commit concreto
+  sin ejecutar nada de él.
+- Puntúa cada DBC por tres criterios: IDs de la captura que define con la misma longitud, bits que
+  cambian que caen dentro de sus señales, y contadores que avanzan +1 como dice el DBC.
+- El veredicto dice la marca (clara si supera ≥ 1,5× a la mejor de otra marca), el DBC más probable y
+  las alternativas de la misma marca que quedan casi igual. Un clic lo carga.
+- En el banco (`python -m bench.vehicle`) reconoce el **RAV4** (`toyota_nodsu_pt`) y el **Civic**
+  (`honda_civic_touring_2016_can`) con solo 10 s de tráfico, con un margen de marca de 3× y 6×, en
+  menos de 0,1 s. El simulador no se confunde con ningún coche.
+
+### Corregido
+- **DBC de opendbc y similares que no se podían abrir.** Ahora se cargan, corrigiendo al vuelo:
+  - IDs extendidos sin el bit 31;
+  - números escritos como `.25`;
+  - nombres que empiezan por dígito;
+  - comentarios inválidos.
+
+  Así entran 14 de los 18 DBC de opendbc que cantools rechazaba.
+
 #### Identificar con referencia: `Ctrl+Shift+R` (Análisis › Identificar con referencia…)
 Para saber **qué señal es la velocidad** (o las RPM, el volante, la aceleración…) y con qué escala.
 - La referencia es una magnitud medida por otro medio: un **CSV** (detecta separador `,`/`;`/tabulador,

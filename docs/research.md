@@ -196,6 +196,18 @@ Implementado en `src/reversecan/core/autodbc.py` y en el diálogo «Proponer DBC
 - **Fase 3b, pendiente:** cadena causal sin referencias (PicaCAN). Ahora que 3a funciona tan bien con
   referencias baratas (GPS del móvil), su valor es menor; se reevaluará tras la fase 4.
 
+## Fase 4a: reconocer vehículo (hecho)
+`src/reversecan/core/vehicle_id.py`, catálogo `src/reversecan/data/opendbc.zip` y diálogo «Reconocer vehículo».
+- **La cobertura de IDs sola no basta.** El simulador «encajaba» con un Toyota iQ (3 de 7 IDs). La
+  prueba que lo resuelve es la de los bits explicados: un DBC ajeno que solo comparte números de ID
+  no cubre los bits que cambian. Además se exigen al menos 5 IDs coincidentes.
+- **Modelo exacto frente a marca.** Los DBC de una misma marca comparten la mayoría de mensajes
+  (Toyota: 4 DBC a menos del 4 % entre sí). Por eso la app afirma la marca y ofrece los DBC cercanos
+  en orden, en vez de aparentar una precisión que no tiene.
+- **Contadores.** Honda los define en casi todos los mensajes (25/25 correctos en el Civic); Toyota no
+  los marca en sus DBC. Útiles para descartar, no imprescindibles.
+- **Pendiente (4b):** ISO-TP, UDS pasivo, J1939 y CRC-8 J1850/AUTOSAR.
+
 ## Pendientes de leer (de acceso abierto, para fases posteriores)
 - CANHunter (NDSS 2020, 10.14722/ndss.2020.24231): comandos CAN extraídos de apps móviles.
 - CANvas (USENIX Security 2019) y CIDS (Cho y Shin, USENIX Security 2016): mapa de ECUs por temporización (fase 6).

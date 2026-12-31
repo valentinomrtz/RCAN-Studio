@@ -579,6 +579,20 @@ class MainWindow(QMainWindow):
         self.source = source
         self._update_state()
         self.statusBar().showMessage(f"Conectado: {config.describe()}", 4000)
+        if config.extra.get("obd_live"):
+            self._show_obd_live()
+
+    def _show_obd_live(self) -> None:
+        """Señales OBD-II con nombre y unidades, y rpm y velocidad en la gráfica. No pisa un DBC ya cargado."""
+        from ..core.obd_live import DBC_NAME, obd_database, signal_name
+
+        if self.db is None:
+            self._install_db(obd_database())
+        if self.db.name != DBC_NAME:
+            self.statusBar().showMessage("Hay otro DBC cargado: las lecturas OBD-II salen en Diagnóstico", 8000)
+            return
+        for pid in (0x0C, 0x0D):
+            self.plot.set_signal((0x7E8, False), signal_name(pid), True)
 
     def disconnect_source(self) -> None:
         source = self.source

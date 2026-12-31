@@ -4,6 +4,13 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
 ## [Sin publicar]
 
+### Añadido
+- **Adaptadores ELM327** (Bluetooth, USB o WiFi) como interfaz de solo escucha, con filtro por ID y aviso
+  cuando el adaptador se satura. `scripts/elm327_check.py` comprueba en el coche si adaptador y toma OBD
+  sirven, y guarda captura e informe. Probado con un clon v1.4 en un BMW F20.
+- **OBD-II en directo** con ELM327: casilla al conectar (nunca se recuerda) que pregunta rpm, velocidad,
+  temperaturas… y las muestra como señales. Transmite solo lecturas del modo 01.
+
 ## [0.4.1] — 2026-12-18
 
 ### Cambiado

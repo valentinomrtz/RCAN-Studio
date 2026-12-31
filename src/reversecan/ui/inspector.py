@@ -553,10 +553,27 @@ class Inspector(QWidget):
             self.sig_placeholder.setText(f"Sin señales para este ID en {self.db.name}. Arrastra sobre los bits para crear una.")
         self.set_plotted(self.grid.selected, self.plotted_signals)
 
+    def _hold_multiplexed(self, stats: MessageStats) -> dict:
+        """Último valor de cada señal multiplexada, leyendo solo las tramas nuevas desde el refresco anterior."""
+        owner = (id(self.db), id(stats))
+        if getattr(self, "_held_owner", None) != owner:
+            self._held_owner, self._held, self._held_ts = owner, {}, float("-inf")
+        fresh = []
+        for ts, data in reversed(stats.history):
+            if ts <= self._held_ts:
+                break
+            fresh.append((ts, data))
+        for ts, data in reversed(fresh):
+            self._held.update({d.name: d for d in self.db.decode(stats.key, data)})
+            self._held_ts = ts
+        return self._held
+
     def _update_signal_values(self, stats: MessageStats) -> None:
         if not self.db or not self._signal_rows:
             return
         decoded = {d.name: d for d in self.db.decode(stats.key, stats.data)}
+        if self.db.is_multiplexed(stats.key):  # cada trama trae solo algunas señales: el resto, su último valor
+            decoded = self._hold_multiplexed(stats)
         self.signals.blockSignals(True)
         for row, name in enumerate(self._signal_rows):
             d = decoded.get(name)

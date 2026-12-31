@@ -33,6 +33,7 @@ def _listen_only_kwargs() -> dict[str, dict[str, object]]:
 
 
 LISTEN_ONLY_INTERFACES = ("pcan", "kvaser", "vector", "slcan")
+ELM327 = "elm327"  # driver propio (core/elm327.py); sin transmisión manual
 
 
 class SourceKind(str, Enum):
@@ -52,7 +53,7 @@ class SourceConfig:
     read_only: bool = True
     log_path: str = ""
     replay_speed: float = 1.0  # 0 = lo más rápido posible
-    extra: dict[str, str] = field(default_factory=dict)
+    extra: dict[str, object] = field(default_factory=dict)
 
     def describe(self) -> str:
         if self.kind is SourceKind.SIMULATOR:
@@ -67,6 +68,7 @@ class FrameSource:
     """Clase base. Las subclases implementan `_run` (en hilo) y opcionalmente `send`."""
 
     can_transmit = False
+    stop_timeout = 2.0
 
     def __init__(self, config: SourceConfig):
         self.config = config
@@ -97,7 +99,7 @@ class FrameSource:
     def stop(self) -> None:
         self._stop.set()
         if self._thread is not None:
-            self._thread.join(timeout=2.0)
+            self._thread.join(timeout=self.stop_timeout)
             if self._thread.is_alive():
                 raise TimeoutError("El hilo de lectura no terminó; el recurso no se ha cerrado")
             self._thread = None
@@ -141,10 +143,22 @@ class HardwareSource(FrameSource):
     def __init__(self, config: SourceConfig):
         super().__init__(config)
         self._bus = None
-        self.can_transmit = not config.read_only
+        self.can_transmit = not config.read_only and config.interface != ELM327
         self._tx_lock = threading.Lock()  # el Streamer y el panel de transmisión pueden enviar a la vez
 
     def open(self) -> None:
+        if self.config.interface == ELM327:
+            from .elm327 import Elm327Bus
+
+            options = dict(self.config.extra)
+            live = options.pop("obd_live", False)
+            self._bus = Elm327Bus(self.config.channel, self.config.bitrate, **options)
+            if live:
+                from .obd_live import ObdPoller
+
+                self._bus = ObdPoller(self._bus)
+                self.stop_timeout = 8.0  # reconfigurar el chip a medias lleva unos segundos
+            return
         import can
 
         kwargs: dict[str, object] = {
@@ -170,8 +184,16 @@ class HardwareSource(FrameSource):
         bus = self._bus
         assert bus is not None
         channel = str(self.config.channel)
+        overflows, next_notice = 0, 0.0
         while not self._stop.is_set():
             msg = bus.recv(timeout=0.1)
+            notices = getattr(bus, "notices", None)
+            while notices:
+                self.events.put(("info", notices.popleft()))
+            seen = getattr(bus, "overflows", 0)  # solo el ELM327: su enlace no da abasto con todo el bus
+            if seen > overflows and time.monotonic() >= next_notice:
+                overflows, next_notice = seen, time.monotonic() + 10.0
+                self.events.put(("info", f"ELM327 saturado {seen} veces: faltan tramas. Filtra por ID al conectar."))
             if msg is None:
                 continue
             if msg.is_error_frame:

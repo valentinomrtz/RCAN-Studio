@@ -332,5 +332,7 @@ class PlotPanel(QWidget):
             if self.db is None:
                 return
             value = self.db.decode_numeric(key, data).get(ref, float("nan"))
+            if value != value and self.db.is_multiplexed(key):
+                return  # la trama lleva otra señal: no es un hueco
         series.xs.append(ts)
         series.ys.append(value)

@@ -26,7 +26,8 @@ from PySide6.QtWidgets import (
 
 from ..core.autobaud import detect_bitrate, make_bus_opener, supports_autobaud
 from ..core.frame import CanFrame, parse_hex_bytes
-from ..core.sources import LISTEN_ONLY_INTERFACES, SourceConfig, SourceKind
+from ..core.elm327 import list_serial_ports, parse_ids
+from ..core.sources import ELM327, LISTEN_ONLY_INTERFACES, SourceConfig, SourceKind
 from .theme import C, icon, mono_font
 
 INTERFACES = {
@@ -34,6 +35,7 @@ INTERFACES = {
     "kvaser": ("Kvaser", "0"),
     "vector": ("Vector (CANcase, VN16xx)", "0"),
     "slcan": ("SLCAN / CANable / USBtin (serie)", "COM3"),
+    ELM327: ("ELM327 (Bluetooth, USB o WiFi)", ""),
     "gs_usb": ("gs_usb / candleLight", "0"),
     "ixxat": ("IXXAT", "0"),
     "canalystii": ("CANalyst-II", "0"),
@@ -208,6 +210,19 @@ class ConnectDialog(QDialog):
         form.addRow("Bitrate", bitrate_row)
         form.addRow("", fd_row)
         form.addRow("", self.read_only)
+        self.elm_ids = QLineEdit()
+        self.elm_ids.setPlaceholderText("p. ej. 138, 139 (vacío = todos, con pérdidas)")
+        self.elm_ids.setToolTip("El ELM327 no puede con todo el bus: con pocos IDs no se pierden tramas")
+        self.elm_ext = QCheckBox("29 bits")
+        elm_row = QHBoxLayout()
+        elm_row.addWidget(self.elm_ids, 1)
+        elm_row.addWidget(self.elm_ext)
+        self.elm_label = QLabel("Solo estos IDs")
+        form.addRow(self.elm_label, elm_row)
+        self.elm_live = QCheckBox("Leer OBD-II en directo (envía peticiones de lectura al coche)")
+        self.elm_live.setToolTip("Pregunta rpm, velocidad, temperaturas… No borra averías ni escribe nada")
+        self.elm_live.toggled.connect(self._on_elm_live)
+        form.addRow("", self.elm_live)
         self.listen_info = QLabel()
         self.listen_info.setObjectName("muted")
         self.listen_info.setWordWrap(True)
@@ -242,6 +257,22 @@ class ConnectDialog(QDialog):
     def _on_iface(self) -> None:
         key = self.iface.currentData()
         self.channel.setText(INTERFACES.get(key, ("", ""))[1])
+        elm = key == ELM327
+        self.channel.setPlaceholderText("COM9 o socket://192.168.0.10:35000 (WiFi)" if elm else "")
+        for widget in (self.elm_label, self.elm_ids, self.elm_ext, self.elm_live):
+            widget.setVisible(elm)
+        if elm:
+            self.fd.setChecked(False)
+            self.read_only.setChecked(not self.elm_live.isChecked())
+        self.fd.setEnabled(not elm)
+        self.read_only.setEnabled(not elm)
+        self._update_listen_info()
+
+    def _on_elm_live(self, live: bool) -> None:
+        self.elm_ids.setEnabled(not live)
+        self.elm_ext.setEnabled(not live)
+        if self.iface.currentData() == ELM327:
+            self.read_only.setChecked(not live)
         self._update_listen_info()
 
     def _update_listen_info(self) -> None:
@@ -249,7 +280,18 @@ class ConnectDialog(QDialog):
         if not hasattr(self, "listen_info"):
             return
         key = self.iface.currentData()
-        if not self.read_only.isChecked():
+        if key == ELM327 and self.elm_live.isChecked():
+            text, color = (
+                "Transmite: pregunta al coche por OBD-II (modo 01, solo lectura). No escucha el resto del bus.",
+                C.WARN,
+            )
+        elif key == ELM327:
+            text, color = (
+                "Solo escucha: la aplicación no envía tramas. El chip original no emite ACK; un clon puede "
+                "no respetarlo, así que elige bien la velocidad. Los tiempos son aproximados.",
+                C.WARN,
+            )
+        elif not self.read_only.isChecked():
             text, color = "Transmisión habilitada: el adaptador participa en el bus (envía ACK).", C.WARN
         elif key in LISTEN_ONLY_INTERFACES:
             text, color = "Modo escucha real: el adaptador no envía ACK ni tramas de error.", C.OK
@@ -324,7 +366,21 @@ class ConnectDialog(QDialog):
         if path:
             self.log_path.setText(path)
 
+    def _detect_elm327(self) -> None:
+        ports = list_serial_ports()
+        usable = [p for p in ports if not p.incoming]
+        likely = [p for p in usable if any(t in p.description.upper() for t in ("OBD", "ELM", "VLINK"))]
+        if likely:
+            self.channel.setText(likely[0].device)
+        lines = [f"• {p.device} — {p.description}" for p in ports] or ["No hay puertos serie."]
+        if not likely:
+            lines.append("\nNinguno parece un ELM327. Empareja el adaptador en Windows (PIN 1234 o 0000).")
+        QMessageBox.information(self, "Puertos serie", "\n".join(lines))
+
     def _detect(self) -> None:
+        if self.iface.currentData() == ELM327:
+            self._detect_elm327()
+            return
         import can
 
         self.setCursor(Qt.CursorShape.WaitCursor)
@@ -351,6 +407,15 @@ class ConnectDialog(QDialog):
         if cfg.kind is SourceKind.LOGFILE and not cfg.log_path:
             QMessageBox.warning(self, "Falta el fichero", "Selecciona un fichero de log.")
             return
+        if cfg.kind is SourceKind.HARDWARE and cfg.interface == ELM327:
+            try:
+                parse_ids(cfg.extra["ids"])
+            except ValueError as exc:
+                QMessageBox.warning(self, "Filtro de IDs", str(exc))
+                return
+            if not cfg.channel:
+                QMessageBox.warning(self, "Falta el puerto", "Indica el puerto COM (botón «Detectar interfaces…»).")
+                return
         self._save_settings()
         self.accept()
 
@@ -365,6 +430,13 @@ class ConnectDialog(QDialog):
             read_only=self.read_only.isChecked(),
             log_path=self.log_path.text().strip(),
             replay_speed=self.speed.currentData(),
+            extra=(
+                {}
+                if self.iface.currentData() != ELM327
+                else {"ids": "", "obd_live": True}
+                if self.elm_live.isChecked()
+                else {"ids": self.elm_ids.text().strip(), "extended": self.elm_ext.isChecked()}
+            ),
         )
 
     def _load_settings(self) -> None:
@@ -375,7 +447,10 @@ class ConnectDialog(QDialog):
         self._on_iface()
         self.channel.setText(str(s.value("conn/channel", self.channel.text())))
         self.bitrate.setCurrentIndex(max(0, self.bitrate.findData(int(s.value("conn/bitrate", 500_000)))))
-        self.read_only.setChecked(str(s.value("conn/read_only", "true")).lower() == "true")
+        saved_read_only = str(s.value("conn/read_only", "true")).lower() == "true"
+        self.read_only.setChecked(saved_read_only or self.iface.currentData() == ELM327)
+        self.elm_ids.setText(str(s.value("conn/elm_ids", "")))
+        self.elm_ext.setChecked(str(s.value("conn/elm_ext", "false")).lower() == "true")
         self.log_path.setText(str(s.value("conn/log_path", "")))
 
     def _save_settings(self) -> None:
@@ -386,6 +461,8 @@ class ConnectDialog(QDialog):
         s.setValue("conn/bitrate", self.bitrate.currentData())
         s.setValue("conn/read_only", "true" if self.read_only.isChecked() else "false")
         s.setValue("conn/log_path", self.log_path.text())
+        s.setValue("conn/elm_ids", self.elm_ids.text())
+        s.setValue("conn/elm_ext", "true" if self.elm_ext.isChecked() else "false")
 
 
 class TransmitPanel(QWidget):

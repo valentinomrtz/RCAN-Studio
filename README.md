@@ -180,9 +180,15 @@ Cualquier interfaz soportada por [python-can](https://python-can.readthedocs.io/
 | Kvaser | `kvaser` | ✔ |
 | Vector (VN16xx, CANcase…) | `vector` | ✔ |
 | CANable / USBtin / SLCAN | `slcan` | ✔ |
+| ELM327 (Bluetooth, USB, WiFi)² | `elm327` | ✔ en el chip original; sin garantía en clones |
 | candleLight / gs_usb | `gs_usb` | solo bloqueo de TX |
 | IXXAT | `ixxat` | solo bloqueo de TX |
 | SocketCAN (Linux) | `socketcan` | solo bloqueo de TX |
+
+² Driver propio, a 125, 250 o 500 kbit/s: escucha o, si se marca al conectar, lee OBD-II en directo (transmite peticiones). El enlace del ELM327 no da abasto con un bus
+entero: sin filtro se pierden tramas, así que conviene indicar pocos IDs al conectar. Los tiempos son los
+de llegada al PC, por lo que ciclos, jitter, carga del bus y mapa de ECUs no son fiables. Para saber si un
+adaptador y un coche sirven: `python scripts/elm327_check.py COM9`.
 
 ## Formatos de fichero
 
@@ -230,6 +236,7 @@ src/reversecan/
 │   ├── analysis.py       Contadores, checksums, rol de bytes, inspector de datos
 │   ├── dbc.py            Decodificación, creación de señales y exportación DBC
 │   ├── sources.py        Simulador, hardware (python-can), logs, grabación con metadatos
+│   ├── elm327.py         Adaptadores ELM327: escucha con AT MA, filtros y reanudación
 │   ├── streamer.py       Reinyección de grabaciones con la temporización original
 │   ├── autobaud.py       Detección de bitrate en modo escucha
 │   ├── aim_formats.py    Formatos AiM: CSV Sniffer, .xcz/.xck, .mf4

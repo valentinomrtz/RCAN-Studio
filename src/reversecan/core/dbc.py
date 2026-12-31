@@ -136,6 +136,10 @@ class SignalDatabase:
         msg = self._by_key.get(key)
         return msg.name if msg is not None else ""
 
+    def is_multiplexed(self, key: MessageKey) -> bool:
+        msg = self._by_key.get(key)
+        return msg is not None and msg.is_multiplexed()
+
     def signal_names(self, key: MessageKey) -> list[str]:
         msg = self._by_key.get(key)
         return [s.name for s in msg.signals] if msg is not None else []

@@ -59,6 +59,7 @@ class ObdPoller:
         self._setup_needed = False
         self.notices: deque[str] = deque()
         self._notified_silent = False
+        self._notified_mute = False
 
     def recv(self, timeout: float | None = None) -> Any:
         if self._queue:
@@ -83,7 +84,8 @@ class ObdPoller:
             return []
         self._queue.append(sent)
         self._queue.extend(replies)
-        return [m for m in replies if m.data[1:3] == bytes([0x41, pid])]
+        # La longitud descarta respuestas a las que el enlace les haya quitado bytes (clones sin DLC visible).
+        return [m for m in replies if m.data[1:3] == bytes([0x41, pid]) and m.data[0] < len(m.data)]
 
     def _discover(self) -> None:
         try:
@@ -92,11 +94,16 @@ class ObdPoller:
                 self._setup_needed = False
         except Elm327Error:
             self._retry_at = time.monotonic() + RETRY_S
+            if not self._notified_mute:
+                self._notified_mute = True
+                self.notices.append("El adaptador no responde: comprueba que siga enchufado y al alcance. "
+                                    "Se reintenta solo.")
             return
         supported: set[int] = set()
         for base in range(0, 0xE0, 0x20):
             found: set[int] = set()
-            for msg in self._query(base):
+            # Se repite una vez: perder esta respuesta ocultaría todo un bloque de lecturas.
+            for msg in self._query(base) or (not self._setup_needed and self._query(base)) or ():
                 bits = int.from_bytes(bytes(msg.data[3:7]), "big")
                 found |= {base + i + 1 for i in range(32) if bits >> (31 - i) & 1}
             supported |= found
@@ -110,7 +117,7 @@ class ObdPoller:
                 self._notified_silent = True
                 self.notices.append("El coche no responde a OBD-II: pon el contacto. Se reintenta solo.")
             return
-        self._notified_silent = False
+        self._notified_silent = self._notified_mute = False
         self._fast = [p for p in FAST_PIDS if p in pids]
         self._slow = deque(p for p in pids if p not in FAST_PIDS)
         self._misses = 0

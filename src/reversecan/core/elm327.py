@@ -16,6 +16,7 @@ Límites que conviene tener presentes:
 from __future__ import annotations
 
 import re
+import threading
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ PROTOCOLS = {(500_000, False): "6", (500_000, True): "7", (250_000, False): "8",
 _ERROR_TEXTS = ("CANERROR", "BUSERROR", "DATAERROR", "RXERROR", "FBERROR")
 _RESET_TEXTS = ("ELM327", "LVRESET", "LPALERT", "ERR94")
 _HEX = re.compile(r"[0-9A-F]+\Z")
+_MAX_REJECTED = 3  # «?» seguidos a AT MA que se toleran si antes se han recibido tramas
 
 
 class Elm327Error(ConnectionError):
@@ -97,6 +99,7 @@ class Elm327Bus:
         extended: bool | str = False,
         baudrate: int = 38_400,
         port: Any = None,
+        cancel: threading.Event | None = None,
     ):
         self.channel = channel
         self.bitrate = bitrate
@@ -118,6 +121,12 @@ class Elm327Bus:
         self._with_dlc = True
         self._monitoring = False
         self._restart_at: float | None = None
+        self._overflowed = False  # BUFFER FULL recibido y a la espera del «>»
+        self._seen_frames = False
+        self._rejected = 0
+        self._echoed = False  # la última respuesta repetía el comando
+        self._echoes = False  # el chip repite los comandos aun con ATE0
+        self._cancel = cancel or threading.Event()  # activado desde otro hilo: abandona las esperas
         if port is None:
             import serial
 
@@ -141,12 +150,19 @@ class Elm327Bus:
         if reply is None:
             raise Elm327Error(f"El adaptador no responde a {text}")
         lines = [ln.strip() for ln in reply.replace("\n", "\r").split("\r")]
+        self._echoed = text in lines
         return "\n".join(ln for ln in lines if ln and ln != text)
 
-    def _read_until_prompt(self, timeout: float) -> str | None:
+    def _check_cancel(self) -> None:
+        if self._cancel.is_set():
+            raise Elm327Error("Conexión cancelada")
+
+    def _read_until_prompt(self, timeout: float, cancellable: bool = True) -> str | None:
         data = b""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
+            if cancellable:
+                self._check_cancel()
             data += self._port.read(max(1, self._port.in_waiting))
             if PROMPT in data:
                 return data.split(PROMPT)[0].replace(b"\0", b"").decode("ascii", "replace")
@@ -157,6 +173,7 @@ class Elm327Bus:
         end = time.monotonic() + limit
         last = time.monotonic()
         while time.monotonic() < min(end, last + quiet):
+            self._check_cancel()
             if self._port.read(max(1, self._port.in_waiting)):
                 last = time.monotonic()
 
@@ -192,6 +209,7 @@ class Elm327Bus:
         self._optional("ATL0")
         self._optional("ATS0")  # sin espacios: un tercio menos de texto
         self._required("ATH1")
+        self._echoes = self._echoed  # hay clones que aceptan ATE0 y siguen repitiendo los comandos
         self._required("ATCAF0")
         self._with_dlc = self._optional("ATD1")
         self._optional("ATCSM1")
@@ -226,12 +244,13 @@ class Elm327Bus:
         self._port.write(b"ATMA\r")
         self._monitoring = True
         self._restart_at = None
+        self._overflowed = False
 
     def stop_monitor(self) -> None:
         # Un espacio y no un retorno: con el chip ya parado, <CR> repetiría el último comando.
         self._monitoring = False
         self._port.write(b" ")
-        self._read_until_prompt(1.0)
+        self._read_until_prompt(1.0, cancellable=False)
 
     def recv(self, timeout: float | None = None) -> Any:
         """Siguiente trama como ``can.Message`` o ``None`` si vence ``timeout``."""
@@ -241,6 +260,7 @@ class Elm327Bus:
         while not self._messages:
             if self._restart_at is not None and time.monotonic() >= self._restart_at:
                 self._restart_at = None
+                self._overflowed = False
                 self._port.write(b"ATMA\r")
             data = self._port.read(max(1, self._port.in_waiting))
             if data:
@@ -257,11 +277,13 @@ class Elm327Bus:
                 return
             line, sep = self._buffer[:cut], self._buffer[cut : cut + 1]
             self._buffer = self._buffer[cut + 1 :]
-            overflow = self._handle_line(line.decode("ascii", "replace").strip())
-            if sep == PROMPT and self._restart_at is None:
-                self._restart_at = time.monotonic() + 0.2  # parada por error: sin prisa para no hacer un bucle
-            if overflow:
-                self._restart_at = time.monotonic()
+            if self._handle_line(line.decode("ascii", "replace").strip()):
+                # Hay que esperar al «>»: si se escribe antes, el chip lo toma por una interrupción.
+                self._overflowed = True
+                self._restart_at = time.monotonic() + 1.0  # por si el «>» se pierde
+            if sep == PROMPT:
+                # Tras saturarse, cuanto antes; en una parada por error, sin prisa para no hacer un bucle.
+                self._restart_at = time.monotonic() + (0.0 if self._overflowed else 0.2)
 
     def _handle_line(self, line: str) -> bool:
         """Procesa una línea; devuelve ``True`` si anuncia que el búfer se ha llenado."""
@@ -274,6 +296,9 @@ class Elm327Bus:
         if any(t in text for t in _RESET_TEXTS):
             raise Elm327Error(f"El adaptador se ha reiniciado ({line}): revisa la alimentación y vuelve a conectar")
         if text == "?":
+            self._rejected += 1
+            if self._seen_frames and self._rejected < _MAX_REJECTED:
+                return False  # ya había funcionado: comando dañado por el camino, se repite
             raise Elm327Error("El adaptador no admite AT MA (monitorización): no sirve para leer el bus")
         if any(t in text for t in _ERROR_TEXTS):
             self._push(is_error_frame=True)
@@ -285,6 +310,7 @@ class Elm327Bus:
         if frame is None:
             self.bad_lines += 1
             return False
+        self._seen_frames, self._rejected = True, 0
         arb_id, extended, payload = frame
         if not self.ids or arb_id in self.ids:
             self._push(arbitration_id=arb_id, is_extended_id=extended, data=payload)
@@ -301,21 +327,30 @@ class Elm327Bus:
     def obd_query(self, payload: bytes, timeout: float = 3.0) -> list[Any]:
         """Petición OBD-II de lectura (p. ej. ``01 0C``) y sus respuestas, como tramas CAN.
 
-        **Transmite** en el bus (ID funcional 7DF / 18DB33F1). Solo admite los modos de lectura 01 y 09;
+        **Transmite** en el bus (ID funcional 7DF / 18DB33F1). Solo admite lecturas del modo 01 de un PID;
         en la aplicación solo la usa el modo «OBD-II en directo» (``obd_live.py``).
+
+        Si el chip se reinicia pierde ``AT CAF0`` y pondría él la longitud: «02 01 0C» saldría como una
+        petición del modo 02. Por eso se busca antes el aviso de reinicio y después el eco, que vuelve a
+        estar activo.
         """
         import can
 
-        if len(payload) != 2 or payload[0] not in (0x01, 0x09):
-            raise ValueError("Solo se admiten lecturas OBD-II de los modos 01 y 09")
+        if len(payload) != 2 or payload[0] != 0x01:
+            raise ValueError("Solo se admiten lecturas OBD-II del modo 01")
+        self._check_cancel()
+        waiting = self._port.in_waiting
+        if waiting:
+            self._check_reset(self._port.read(waiting).decode("ascii", "replace"))
         raw = bytes([len(payload)]) + payload
         sent = can.Message(
             timestamp=time.time(), arbitration_id=0x18DB33F1 if self.extended else 0x7DF,
             is_extended_id=self.extended, data=raw.ljust(8, b"\0"), is_rx=False, channel=self.channel,
         )
         reply = self.command(raw.hex().upper(), timeout)
-        if any(t in reply.replace(" ", "").upper() for t in _RESET_TEXTS):
-            raise Elm327Error("El adaptador se ha reiniciado")
+        self._check_reset(reply)
+        if self._echoed and not self._echoes:
+            raise Elm327Error("El adaptador se ha reiniciado y ha perdido su configuración")
         out = [sent]
         for line in reply.split("\n"):
             frame = parse_line(line, self._with_dlc)
@@ -324,6 +359,11 @@ class Elm327Bus:
                 out.append(can.Message(timestamp=self._last_ts, arbitration_id=frame[0], is_extended_id=frame[1],
                                        data=frame[2], channel=self.channel))
         return out
+
+    @staticmethod
+    def _check_reset(text: str) -> None:
+        if any(t in text.replace(" ", "").upper() for t in _RESET_TEXTS):
+            raise Elm327Error("El adaptador se ha reiniciado")
 
     def shutdown(self) -> None:
         try:

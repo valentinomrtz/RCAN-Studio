@@ -76,6 +76,7 @@ class FrameSource:
         self.events: queue.SimpleQueue[tuple[str, str]] = queue.SimpleQueue()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._abandoned = False  # stop() no pudo esperar más: el propio hilo cierra el recurso al acabar
         # Contadores escritos solo por el hilo de lectura y leídos por la UI.
         self.error_frames = 0
         self.remote_frames = 0
@@ -85,14 +86,19 @@ class FrameSource:
         return self.config.bitrate
 
     def open(self) -> None:
-        """Abre el recurso (bus, fichero). Se llama en el hilo de UI para poder mostrar errores."""
+        """Abre el recurso (bus, fichero). Lanza excepción si no puede, para mostrarla en la interfaz."""
 
     def close(self) -> None:
-        """Libera el recurso tras parar el hilo."""
+        """Libera el recurso tras parar el hilo. Puede llamarse más de una vez."""
+
+    def cancel(self) -> None:
+        """Pide desde otro hilo que se abandone una conexión en curso."""
+        self._stop.set()
 
     def start(self) -> None:
-        self.open()
         self._stop.clear()
+        self._abandoned = False
+        self.open()
         self._thread = threading.Thread(target=self._safe_run, name=type(self).__name__, daemon=True)
         self._thread.start()
 
@@ -101,7 +107,10 @@ class FrameSource:
         if self._thread is not None:
             self._thread.join(timeout=self.stop_timeout)
             if self._thread.is_alive():
-                raise TimeoutError("El hilo de lectura no terminó; el recurso no se ha cerrado")
+                self._abandoned = True
+                if not self._thread.is_alive():  # terminó justo antes de ver la marca
+                    self.close()
+                raise TimeoutError("El hilo de lectura no terminó; el recurso se cerrará cuando acabe")
             self._thread = None
         self.close()
 
@@ -117,6 +126,9 @@ class FrameSource:
             self._run()
         except Exception as exc:  # noqa: BLE001 - se informa a la UI, no se silencia
             self.events.put(("error", f"{type(exc).__name__}: {exc}"))
+        finally:
+            if self._abandoned:
+                self.close()
 
     def _run(self) -> None:
         raise NotImplementedError
@@ -152,12 +164,15 @@ class HardwareSource(FrameSource):
 
             options = dict(self.config.extra)
             live = options.pop("obd_live", False)
-            self._bus = Elm327Bus(self.config.channel, self.config.bitrate, **options)
+            if live and self.config.read_only:
+                raise PermissionError("OBD-II en directo transmite peticiones: no es compatible con «solo lectura»")
+            self._bus = Elm327Bus(self.config.channel, self.config.bitrate, cancel=self._stop, **options)
             if live:
                 from .obd_live import ObdPoller
 
                 self._bus = ObdPoller(self._bus)
-                self.stop_timeout = 8.0  # reconfigurar el chip a medias lleva unos segundos
+            elif not self._bus.listen_only_confirmed:
+                self.events.put(("info", "Este ELM327 no admite la escucha silenciosa (AT CSM1): enviará ACK al bus."))
             return
         import can
 
@@ -188,7 +203,7 @@ class HardwareSource(FrameSource):
         while not self._stop.is_set():
             msg = bus.recv(timeout=0.1)
             notices = getattr(bus, "notices", None)
-            while notices:
+            while notices and not self._stop.is_set():
                 self.events.put(("info", notices.popleft()))
             seen = getattr(bus, "overflows", 0)  # solo el ELM327: su enlace no da abasto con todo el bus
             if seen > overflows and time.monotonic() >= next_notice:

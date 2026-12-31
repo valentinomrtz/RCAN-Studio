@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from test_elm327 import FakePort, drain
@@ -357,3 +360,17 @@ def test_live_needs_an_explicit_non_read_only_connection(monkeypatch):
     with pytest.raises(PermissionError):
         elm_source(read_only=True, ids="", obd_live=True).start()
     assert not port.commands
+
+
+def test_python_can_is_loaded_before_the_first_frame():
+    """Importar python-can tarda segundos: hacerlo al llegar la primera trama dejaba el puerto sin leer."""
+    code = (
+        "import sys; sys.path[:0] = ['src', 'tests']\n"
+        "from test_elm327 import FakePort\n"
+        "from reversecan.core.elm327 import Elm327Bus\n"
+        "sys.modules.pop('can', None)\n"
+        "Elm327Bus('X', port=FakePort())\n"
+        "raise SystemExit(0 if 'can' in sys.modules else 1)\n"
+    )
+    root = Path(__file__).resolve().parents[1]
+    assert subprocess.run([sys.executable, "-B", "-c", code], cwd=root, timeout=120, check=False).returncode == 0

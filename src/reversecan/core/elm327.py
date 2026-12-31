@@ -127,6 +127,9 @@ class Elm327Bus:
         self._echoed = False  # la última respuesta repetía el comando
         self._echoes = False  # el chip repite los comandos aun con ATE0
         self._cancel = cancel or threading.Event()  # activado desde otro hilo: abandona las esperas
+        # Tarda segundos la primera vez: aquí y no al llegar la primera trama, con el puerto ya abierto.
+        import can  # noqa: F401
+
         if port is None:
             import serial
 

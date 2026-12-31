@@ -10,6 +10,15 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
   sirven, y guarda captura e informe. Probado con un clon v1.4 en un BMW F20.
 - **OBD-II en directo** con ELM327: casilla al conectar (nunca se recuerda) que pregunta rpm, velocidad,
   temperaturas… y las muestra como señales. Transmite solo lecturas del modo 01.
+- La conexión con un ELM327 no congela la ventana y se puede cancelar.
+
+### Corregido
+- **Conectar › Simulador o Reproducir log** abría la interfaz hardware con PySide6 6.12, porque el
+  desplegable devolvía el tipo de fuente como texto.
+- **Errores de bus en las grabaciones:** no constaban si se desconectaba antes de detener la grabación.
+- **CAN FD en `.trc`:** ese formato no lo admite y las tramas se perdían sin avisar. Ahora la grabación se
+  detiene con un mensaje.
+- Un proyecto `.rcproj` dañado muestra un error claro en vez de no hacer nada.
 
 ## [0.4.1] — 2026-12-18
 

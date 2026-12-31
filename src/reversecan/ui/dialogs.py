@@ -169,6 +169,7 @@ class ConnectDialog(QDialog):
         form.setContentsMargins(0, 4, 0, 0)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         self.iface = QComboBox()
+        self._elm_active = False
         for key, (label, _) in INTERFACES.items():
             self.iface.addItem(f"{label}  [{key}]", key)
         self.iface.currentIndexChanged.connect(self._on_iface)
@@ -264,6 +265,9 @@ class ConnectDialog(QDialog):
         if elm:
             self.fd.setChecked(False)
             self.read_only.setChecked(not self.elm_live.isChecked())
+        elif self._elm_active:
+            self.read_only.setChecked(True)  # pudo desmarcarla la casilla de OBD: no vale para otra interfaz
+        self._elm_active = elm
         self.fd.setEnabled(not elm)
         self.read_only.setEnabled(not elm)
         self._update_listen_info()
@@ -420,6 +424,7 @@ class ConnectDialog(QDialog):
         self.accept()
 
     def config(self) -> SourceConfig:
+        elm = self.kind.currentData() == SourceKind.HARDWARE and self.iface.currentData() == ELM327
         return SourceConfig(
             kind=self.kind.currentData(),
             interface=self.iface.currentData(),
@@ -432,7 +437,7 @@ class ConnectDialog(QDialog):
             replay_speed=self.speed.currentData(),
             extra=(
                 {}
-                if self.iface.currentData() != ELM327
+                if not elm
                 else {"ids": "", "obd_live": True}
                 if self.elm_live.isChecked()
                 else {"ids": self.elm_ids.text().strip(), "extended": self.elm_ext.isChecked()}
@@ -459,7 +464,9 @@ class ConnectDialog(QDialog):
         s.setValue("conn/interface", self.iface.currentData())
         s.setValue("conn/channel", self.channel.text())
         s.setValue("conn/bitrate", self.bitrate.currentData())
-        s.setValue("conn/read_only", "true" if self.read_only.isChecked() else "false")
+        # Con ELM327 la desmarca la casilla de OBD en directo, que no se recuerda.
+        read_only = self.read_only.isChecked() or self.iface.currentData() == ELM327
+        s.setValue("conn/read_only", "true" if read_only else "false")
         s.setValue("conn/log_path", self.log_path.text())
         s.setValue("conn/elm_ids", self.elm_ids.text())
         s.setValue("conn/elm_ext", "true" if self.elm_ext.isChecked() else "false")

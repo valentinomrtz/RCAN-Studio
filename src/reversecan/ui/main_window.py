@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import queue
 import sys
+import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelection, QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QEventLoop, QItemSelection, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QSizePolicy,
     QSplitter,
@@ -52,7 +54,7 @@ from ..core.project import (
     notes_from_json,
     notes_to_json,
 )
-from ..core.sources import FrameSource, Recorder, SessionMetadata, SourceConfig, SourceKind, create_source
+from ..core.sources import ELM327, FrameSource, Recorder, SessionMetadata, SourceConfig, SourceKind, create_source
 from ..core.store import MessageStore
 from .autodbc_dialog import AutoDbcDialog
 from .compare_dialog import CompareDialog
@@ -566,7 +568,12 @@ class MainWindow(QMainWindow):
         self.disconnect_source()
         source = create_source(config)
         try:
-            source.start()
+            if config.kind is SourceKind.HARDWARE and config.interface == ELM327:
+                if not self._start_in_background(source):
+                    self.statusBar().showMessage("Conexión cancelada", 4000)
+                    return
+            else:
+                source.start()
         except Exception as exc:  # noqa: BLE001 - se muestra al usuario
             QMessageBox.critical(
                 self,
@@ -581,6 +588,49 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Conectado: {config.describe()}", 4000)
         if config.extra.get("obd_live"):
             self._show_obd_live()
+
+    def _start_in_background(self, source: FrameSource) -> bool:
+        """Conecta sin congelar la ventana: un ELM327 tarda segundos, y más si no contesta. False si se cancela."""
+        lock = threading.Lock()
+        state: dict[str, object] = {"cancelled": False, "done": False, "error": None}
+
+        def work() -> None:
+            error = None
+            try:
+                source.start()
+            except Exception as exc:  # noqa: BLE001 - se relanza en el hilo de la interfaz
+                error = exc
+            with lock:
+                state.update(done=True, error=error)
+                discard = state["cancelled"] and error is None
+            if discard:
+                source.stop()
+
+        dlg = QProgressDialog(f"Conectando con {source.config.channel}…", "Cancelar", 0, 0, self)
+        dlg.setWindowTitle("ELM327")
+        dlg.setWindowModality(Qt.WindowModality.ApplicationModal)
+        dlg.setMinimumDuration(0)
+        loop = QEventLoop()
+        poll = QTimer()
+        poll.timeout.connect(lambda: loop.quit() if state["done"] else None)
+        dlg.canceled.connect(loop.quit)
+        poll.start(30)
+        threading.Thread(target=work, name="Conexión", daemon=True).start()
+        dlg.show()
+        loop.exec()
+        poll.stop()
+        dlg.canceled.disconnect()
+        dlg.close()
+        dlg.deleteLater()
+        with lock:
+            if not state["done"]:
+                state["cancelled"] = True
+        if state["cancelled"]:
+            source.cancel()  # el hilo termina solo y cierra el puerto
+            return False
+        if state["error"] is not None:
+            raise state["error"]
+        return True
 
     def _show_obd_live(self) -> None:
         """Señales OBD-II con nombre y unidades, y rpm y velocidad en la gráfica. No pisa un DBC ya cargado."""

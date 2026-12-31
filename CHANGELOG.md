@@ -2,7 +2,7 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
-## [Sin publicar]
+## [0.4.2] — 2026-12-31
 
 ### Añadido
 - **Adaptadores ELM327** (Bluetooth, USB o WiFi) como interfaz de solo escucha, con filtro por ID y aviso

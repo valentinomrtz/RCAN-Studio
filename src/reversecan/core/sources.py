@@ -55,6 +55,9 @@ class SourceConfig:
     replay_speed: float = 1.0  # 0 = lo más rápido posible
     extra: dict[str, object] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        self.kind = SourceKind(self.kind)  # un QComboBox lo devuelve como texto y aquí se compara con «is»
+
     def describe(self) -> str:
         if self.kind is SourceKind.SIMULATOR:
             return "Simulador · vehículo demo"

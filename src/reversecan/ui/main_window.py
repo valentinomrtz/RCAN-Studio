@@ -656,6 +656,9 @@ class MainWindow(QMainWindow):
             except Exception as exc:  # noqa: BLE001
                 self.statusBar().showMessage(f"Error al cerrar la fuente: {exc}", 8000)
             finally:
+                if self.recorder is not None:  # la grabación sigue abierta: sus errores no se pierden
+                    self.recorder.note_errors(source.error_frames - self._rec_err0)
+                    self._rec_err0 = 0  # la próxima fuente empieza a contar de cero
                 self.source = None
         self.tx_panel.stop()
         self.streamer_panel.stop()

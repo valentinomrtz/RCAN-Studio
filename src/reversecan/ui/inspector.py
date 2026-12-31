@@ -555,8 +555,8 @@ class Inspector(QWidget):
 
     def _hold_multiplexed(self, stats: MessageStats) -> dict:
         """Último valor de cada señal multiplexada, leyendo solo las tramas nuevas desde el refresco anterior."""
-        owner = (id(self.db), id(stats))
-        if getattr(self, "_held_owner", None) != owner:
+        owner = (self.db, stats)  # los propios objetos: un id() se reutiliza al liberar el anterior
+        if any(a is not b for a, b in zip(getattr(self, "_held_owner", (None, None)), owner)):
             self._held_owner, self._held, self._held_ts = owner, {}, float("-inf")
         fresh = []
         for ts, data in reversed(stats.history):

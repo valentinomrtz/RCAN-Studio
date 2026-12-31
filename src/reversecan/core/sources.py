@@ -442,6 +442,8 @@ class Recorder:
             if self.stop_after_s is not None and f.timestamp - self._first_ts > self.stop_after_s:
                 self.stop_reason = "time"
                 break
+            if f.is_fd and self.metadata.format == ".trc":  # python-can las descartaría sin avisar
+                raise ValueError("El formato TRC no admite CAN FD: graba en .asc o .blf")
             self._logger.on_message_received(
                 can.Message(
                     timestamp=f.timestamp,

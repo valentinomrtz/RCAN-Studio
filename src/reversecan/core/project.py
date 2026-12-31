@@ -82,10 +82,16 @@ class Project:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("El fichero no es un proyecto de RCAN Studio")
+        try:
+            return cls._from_dict(data, path.parent)
+        except (TypeError, AttributeError) as exc:  # JSON válido con campos de otro tipo
+            raise ValueError(f"El proyecto está dañado: {exc}") from exc
+
+    @classmethod
+    def _from_dict(cls, data: dict, base: Path) -> Project:
         version = int(data.get("version", 0))
         if version > PROJECT_VERSION:
             raise ValueError(f"Proyecto de una versión más nueva ({version}); actualiza la aplicación")
-        base = path.parent
         plotted = []
         for item in data.get("plotted", []):
             try:
